@@ -912,10 +912,11 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
         }
         if (saved > 0) {
             Player p = event.getEntity();
+            final int finalSaved = saved; // 추가
             Bukkit.getScheduler().runTaskLater(this, () -> {
                 if (p.isOnline()) {
                     p.sendMessage(Component.text("[귀속 보호] ", NamedTextColor.GOLD, TextDecoration.BOLD)
-                            .append(plain("강화·각인 장비 " + saved + "개를 안전하게 보존했습니다!", NamedTextColor.GREEN)));
+                            .append(plain("강화·각인 장비 " + finalSaved + "개를 안전하게 보존했습니다!", NamedTextColor.GREEN)));
                 }
             }, 2L);
         }

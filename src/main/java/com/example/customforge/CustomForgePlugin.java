@@ -1575,7 +1575,7 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
                 if (lvl >= 4) yield (mat == Material.BOW ? "무한 화살" : "범위 베기") + " · 수선 · 2슬롯";
                 yield "기본 공격력·내구성 증가";
             }
-            case ARMOR -> {
+            case HELMET, CHESTPLATE, LEGGINGS, BOOTS -> {
                 if (lvl >= 10) yield "이속+10% · 체력+1칸 · 수리50%할인 · 내구경감 · 수선";
                 if (lvl == 9) yield "수리50%할인 · 내구경감 · 이속+5% · 체력+1칸";
                 if (lvl >= 6) yield "이속+5% · 체력+1칸(풀셋) · 낙하감쇠 · 수선";

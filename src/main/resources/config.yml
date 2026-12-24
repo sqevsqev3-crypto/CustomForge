@@ -1,0 +1,117 @@
+# ==============================================================================
+# CustomForge v1.1.0 설정 파일 (최종 밸런스 잠금본 · 하루 2시간 라이트 기준)
+# ==============================================================================
+
+# 경제 플러그인 연동 (VaultUnlocked + EssentialsX)
+economy:
+  require-vault: true
+
+currency:
+  use-vault-format: false
+  unit: "원"
+  internal-starting-balance: 5000
+
+# 마을 대장장이 NPC 설정
+npc:
+  allow-user-command: false
+  profession: "TOOLSMITH"
+  display-name: "대장장이"
+  subtitle: "우클릭으로 강화 · 각인 · 목장 교환"
+
+# 바닐라 인챈트 4중 차단 & 탐험 보상 재활용
+vanilla-block:
+  block-enchanting-table: true
+  block-anvil-enchant: true
+  block-librarian-books: true
+  convert-loot-books-to-tickets: true
+  strip-vanilla-enchant-gear: true
+
+# 하락 방지권 · 각인 뽑기 비용 · 어려운 천장
+forge:
+  protect-ticket-price: 6000
+  gacha-cost-money: 2500
+  gacha-cost-levels: 1
+  pity-epic-limit: 20
+  pity-legendary-limit: 60
+  pity-selector-limit: 120
+  chance-common: 0.55
+  chance-rare: 0.30
+  chance-epic: 0.12
+  chance-legendary: 0.03
+
+# 목장 물자 교환소 (현실 자정 KST 기준 일일 한도)
+ranch:
+  timezone: "Asia/Seoul"
+  fresh-daily-limit: 2
+  rabbit-daily-limit: 2
+  premium-daily-limit: 1
+
+# 곡괭이 피버 (Shift + 우클릭 · 종료 후 60초 계정 공유 휴식)
+fever:
+  cooldown-seconds: 60
+  duration-lv8: 10
+  duration-lv9: 15
+  duration-lv10: 20
+
+# 장비 강화 단계별 비용 · 확률 · 장인의 기운(실패 천장, 0 = 없음)
+enhance-levels:
+  '1':
+    cost: 500
+    success: 0.90
+    keep: 0.10
+    down: 0.00
+    pity: 0
+  '2':
+    cost: 1000
+    success: 0.90
+    keep: 0.10
+    down: 0.00
+    pity: 0
+  '3':
+    cost: 2000
+    success: 0.90
+    keep: 0.10
+    down: 0.00
+    pity: 0
+  '4':
+    cost: 3500
+    success: 0.70
+    keep: 0.30
+    down: 0.00
+    pity: 0
+  '5':
+    cost: 6000
+    success: 0.60
+    keep: 0.30
+    down: 0.10
+    pity: 0
+  '6':
+    cost: 10000
+    success: 0.45
+    keep: 0.35
+    down: 0.20
+    pity: 0
+  '7':
+    cost: 16000
+    success: 0.40
+    keep: 0.30
+    down: 0.30
+    pity: 10
+  '8':
+    cost: 25000
+    success: 0.35
+    keep: 0.35
+    down: 0.30
+    pity: 12
+  '9':
+    cost: 38000
+    success: 0.25
+    keep: 0.40
+    down: 0.35
+    pity: 16
+  '10':
+    cost: 50000
+    success: 0.20
+    keep: 0.40
+    down: 0.40
+    pity: 20

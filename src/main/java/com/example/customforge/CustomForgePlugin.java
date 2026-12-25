@@ -731,7 +731,7 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
         }
 
         // 출혈 지속 피해 처리
-        Iterator> it = bleedMap.entrySet().iterator();
+        var it = bleedMap.entrySet().iterator();
         while (it.hasNext()) {
             Map.Entry<UUID, BleedState> e = it.next();
             BleedState st = e.getValue();

@@ -1,4 +1,3 @@
-```java
 package com.example.customforge;
 
 import java.io.File;

@@ -1,3 +1,4 @@
+```java
 package com.example.customforge;
 
 import java.io.File;
@@ -113,17 +114,18 @@ import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.Vector;
 
 /**
- * CustomForgePlugin v1.1.0 - Paper 26.3 (Java 25)
+- CustomForgePlugin v1.1.0 - Paper 26.3 (Java 25)
  *
- * 최종 밸런스 잠금본 구현체:
- * 1. 대장장이 NPC + 바닐라 인챈트 4중 차단 + 인챈트 책 -> 뽑기권 전환
- * 2. 라이트 비용(+1 500원 ~ +10 50,000원, 방지권 6,000원) + 장인의 기운 실패 천장(10/12/16/20)
- * 3. 무과금 3슬롯 각인(+0/+4/+7) + 138종 고유 각인(14종x7 + 방어구 4부위 10종x4) + 중복/상충 차단 + 20/60/120 천장
- * 4. 곡괭이 10/15/20초 3x3 피버(평상시 2x2 고정, 60초 UUID 쿨) + 검/활 3타 스킬(화염/낙뢰/뇌화)
- * 5. 괭이 +6(1x1)/+8(3x3)/+10(5x5) 자동 수확·재파종 + 전 작물 균형 행운(10/20/30%) + 광물 전용 자동 제련
- * 6. Lure III 상한 + 가축 약탈 I 상한 + 빨간색 캡 4종 + Chunk PDC 설치-파괴 복사 방지
- * 7. 방식 2 사망 보존(대여·선물 자유) + 네더라이트/장식 전승 보호 + 애착 성장 카운터(칭호+1회성 선물)
- * 8. 목장 물자 교환소 (현실 자정 Asia/Seoul 기준 일일 한도 2/2/1, 빈 양동이 반환)
+- 최종 밸런스 잠금본 구현체:
+- 1. 대장장이 NPC + 바닐라 인챈트 4중 차단 + 인챈트 책 -> 뽑기권 전환
+- 2. 라이트 비용(+1 500원 ~ +10 50,000원, 방지권 6,000원) + 장인의 기운 실패 천장(10/12/16/20)
+- 3. 무과금 3슬롯 각인(+0/+4/+7) + 138종 고유 각인(14종x7 + 방어구 4부위 10종x4) + 중복/상충 차단 + 20/60/120 천장
+- 4. 곡괭이 10/15/20초 3x3 피버(평상시 2x2 고정, 60초 UUID 쿨) + 검/활 3타 스킬(화염/낙뢰/뇌화)
+- 5. 괭이 +6(1x1)/+8(3x3)/+10(5x5) 자동 수확·재파종 + 전 작물 균형 행운(10/20/30%) + 광물 전용 자동 제련
+- 6. Lure III 상한 + 가축 약탈 I 상한 + 빨간색 캡 4종 + Chunk PDC 설치-파괴 복사 방지
+- 7. 방식 2 사망 보존(대여·선물 자유) + 네더라이트/장식 전승 보호 + 애착 성장 카운터(칭호+1회성 선물)
+- 8. 목장 물자 교환소 (현실 자정 Asia/Seoul 기준 일일 한도 2/2/1, 빈 양동이 반환)
+- 9. 날카로움/힘 5 상한 (+6~+10 치명타 확률/피해 · 흡혈 · 공속 향상) + 효율 7 상한 (+7~+10 성급함 · 신속 · 야간 투시)
  */
 public final class CustomForgePlugin extends JavaPlugin implements Listener, CommandExecutor, TabCompleter {
 
@@ -181,6 +183,7 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
     private NamespacedKey modHealthKey;
     private NamespacedKey modSpeedKey;
     private NamespacedKey modKbResKey;
+    private NamespacedKey modAtkSpeedKey;
 
     // 전역 설정
     private boolean requireVault = true;
@@ -299,6 +302,7 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
         modHealthKey = new NamespacedKey(this, "armor_bonus_health");
         modSpeedKey = new NamespacedKey(this, "armor_bonus_speed");
         modKbResKey = new NamespacedKey(this, "armor_bonus_kbres");
+        modAtkSpeedKey = new NamespacedKey(this, "weapon_bonus_atkspeed");
 
         saveDefaultConfig();
         loadSettings();
@@ -688,7 +692,7 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
     }
 
     // =========================================================================
-    // 1초 주기 동기화 (방어구 버프/오라, 피버 종료 알림, 출혈 피해, 메모리 정리)
+    // 1초 주기 동기화 (방어구 버프/오라, +7 곡괭이 버프, 피버 종료 알림, 출혈 피해, 메모리 정리)
     // =========================================================================
 
     private void runSecondTick() {
@@ -697,6 +701,17 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
         for (Player player : Bukkit.getOnlinePlayers()) {
             UUID uuid = player.getUniqueId();
             syncPlayerArmorEffects(player, now);
+
+            // +7 이상 곡괭이 소지 시 성급함 · 신속 · 야간 투시 버프
+            ItemStack mainItem = player.getInventory().getItemInMainHand();
+            if (getEquipSub(mainItem) == EquipSub.PICKAXE && isForgedItem(mainItem)) {
+                int pLvl = getEnhanceLevel(mainItem);
+                if (pLvl >= 7) {
+                    player.addPotionEffect(new PotionEffect(PotionEffectType.HASTE, 60, pLvl >= 9 ? 1 : 0, true, false, false));
+                    player.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 60, 0, true, false, false));
+                    player.addPotionEffect(new PotionEffect(PotionEffectType.NIGHT_VISION, 320, 0, true, false, false));
+                }
+            }
 
             // 곡괭이 피버 타이머 표시 및 종료 알림
             Long fEnd = feverActiveUntil.get(uuid);
@@ -717,7 +732,7 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
         }
 
         // 출혈 지속 피해 처리
-        Iterator<Map.Entry<UUID, BleedState>> it = bleedMap.entrySet().iterator();
+        Iterator> it = bleedMap.entrySet().iterator();
         while (it.hasNext()) {
             Map.Entry<UUID, BleedState> e = it.next();
             BleedState st = e.getValue();
@@ -912,7 +927,7 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
         }
         if (saved > 0) {
             Player p = event.getEntity();
-            final int finalSaved = saved; // 추가
+            final int finalSaved = saved;
             Bukkit.getScheduler().runTaskLater(this, () -> {
                 if (p.isOnline()) {
                     p.sendMessage(Component.text("[귀속 보호] ", NamedTextColor.GOLD, TextDecoration.BOLD)
@@ -1306,50 +1321,29 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
 
             switch (sub.category) {
                 case TOOL -> {
-                    // 곡괭이 등 효율 IX 상한 (서버 렉 방지!)
+                    // 효율: +1~+5 -> 1~5, +6 -> 6, +7~+10 -> 7 고정
                     int eff = switch (safeLvl) {
                         case 1 -> 1;
                         case 2 -> 2;
                         case 3 -> 3;
                         case 4 -> 4;
-                        case 5, 6 -> 5;
-                        case 7 -> 6;
-                        case 8 -> 7;
-                        case 9 -> 8;
-                        default -> 9;
+                        case 5 -> 5;
+                        case 6 -> 6;
+                        default -> 7;
                     };
                     meta.addEnchant(Enchantment.EFFICIENCY, eff, true);
                 }
                 case WEAPON -> {
                     if (mat == Material.BOW) {
-                        int pwr = switch (safeLvl) {
-                            case 1 -> 1;
-                            case 2 -> 2;
-                            case 3 -> 3;
-                            case 4 -> 4;
-                            case 5, 6 -> 5;
-                            case 7 -> 6;
-                            case 8 -> 7;
-                            case 9 -> 8;
-                            default -> 10;
-                        };
+                        int pwr = Math.min(5, safeLvl); // 힘도 5 상한으로 통일
                         meta.addEnchant(Enchantment.POWER, pwr, true);
                         if (safeLvl >= 4) meta.addEnchant(Enchantment.INFINITY, 1, true);
                     } else if (mat == Material.CROSSBOW) {
                         meta.addEnchant(Enchantment.PIERCING, Math.min(4, safeLvl), true);
                         if (safeLvl >= 4) meta.addEnchant(Enchantment.QUICK_CHARGE, safeLvl >= 8 ? 3 : 2, true);
                     } else {
-                        int sharp = switch (safeLvl) {
-                            case 1 -> 1;
-                            case 2 -> 2;
-                            case 3 -> 3;
-                            case 4 -> 4;
-                            case 5, 6 -> 5;
-                            case 7 -> 6;
-                            case 8 -> 7;
-                            case 9 -> 8;
-                            default -> 10;
-                        };
+                        // 날카로움 5 상한 고정
+                        int sharp = Math.min(5, safeLvl);
                         meta.addEnchant(Enchantment.SHARPNESS, sharp, true);
                         if (safeLvl >= 4 && mat.name().endsWith("_SWORD")) {
                             meta.addEnchant(Enchantment.SWEEPING_EDGE, 2, true);
@@ -1537,9 +1531,10 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
         if (lvl <= 0) return "";
         return switch (sub) {
             case PICKAXE -> {
-                if (lvl >= 10) yield "지각 붕괴(20초 3×3) · 기본 2×2 · 광물제련 · 자석 · 수선";
-                if (lvl == 9) yield "대지의 공명(15초 3×3) · 수리50%할인 · 기본 2×2 · 광물제련";
-                if (lvl == 8) yield "광맥의 각성(10초 3×3) · 기본 2×2 · 광물제련 · 자석";
+                if (lvl >= 10) yield "지각 붕괴(20초 3×3) · 성급함II·신속·야간투시 · 기본 2×2 · 광물제련";
+                if (lvl == 9) yield "대지의 공명(15초 3×3) · 성급함II·신속·야간투시 · 수리50%할인";
+                if (lvl == 8) yield "광맥의 각성(10초 3×3) · 성급함I·신속·야간투시 · 기본 2×2";
+                if (lvl == 7) yield "성급함I·신속·야간투시 · 기본 2×2 · 광물제련 · 3슬롯";
                 if (lvl >= 6) yield "평상시 2×2 채광 · 광물제련 · 자석 · 수선";
                 if (lvl >= 5) yield "광물 전용 자동제련 · 자석 · 수선";
                 if (lvl >= 4) yield "자석 손길 · 수선 · 2슬롯";
@@ -1568,11 +1563,11 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
                 yield "기본 효율·내구성 증가";
             }
             case MELEE, RANGED -> {
-                if (lvl >= 10) yield "3타 뇌화 폭발 · 전설일격 · 수리50%할인 · 흡혈 · 수선";
-                if (lvl == 9) yield "3타 낙뢰 참격 · 수리50%할인 · 흡혈 · 치명타+15%";
-                if (lvl == 8) yield "3타 화염 참격 · 흡혈(12%) · 치명타+15%";
-                if (lvl >= 6) yield "흡혈(12%) · 치명타+15% · 수선";
-                if (lvl >= 5) yield "치명타 피해+15% · 수선";
+                if (lvl >= 10) yield "3타 뇌화 폭발 · 치명35%(1.35x) · 흡혈8% · 공속+25%";
+                if (lvl == 9) yield "3타 낙뢰 참격 · 치명30%(1.3x) · 흡혈6% · 공속+20%";
+                if (lvl == 8) yield "3타 화염 참격 · 치명24%(1.25x) · 흡혈6% · 공속+15%";
+                if (lvl == 7) yield "치명18%(1.2x) · 흡혈4% · 공속+10% · 3슬롯";
+                if (lvl == 6) yield "치명12%(1.15x) · 흡혈4% · 공속+5% · 수선";
                 if (lvl >= 4) yield (mat == Material.BOW ? "무한 화살" : "범위 베기") + " · 수선 · 2슬롯";
                 yield "기본 공격력·내구성 증가";
             }
@@ -1586,7 +1581,7 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
             }
             case ROD -> {
                 if (lvl >= 10) yield "쌍낚시 15% · 대물+2.5% · 수리50%할인 · 미끼III · 수선";
-                if (lvl >= 9) yield "대물+2.0% · 수리50%할인 · 미끼III · 수선";
+                if (lvl == 9) yield "대물+2.0% · 수리50%할인 · 미끼III · 수선";
                 if (lvl >= 8) yield "대물+1.5% · 미끼III · 수선";
                 if (lvl >= 7) yield "대물+1.2% · 3슬롯 · 수선";
                 if (lvl >= 6) yield "대물+1.0% · 미끼III · 수선";
@@ -2415,9 +2410,26 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
             }
         }
 
-        // 무기 강화 효과 (+5 치명타 / +6 흡혈 / +8~+10 3타 스킬 / +10 전설 일격)
-        if (level >= 5 && (ranged || (attacker.getFallDistance() > 0 && !attacker.isOnGround() && !attacker.isInWater()))) {
-            damage *= 1.15;
+        // 무기 강화 효과 (+6부터 치명타 확률·피해 상승, 흡혈 소량, +8~+10 3타 스킬)
+        if (level >= 6) {
+            double critChance = switch (level) {
+                case 6 -> 0.12;
+                case 7 -> 0.18;
+                case 8 -> 0.24;
+                case 9 -> 0.30;
+                default -> 0.35;
+            };
+            double critMult = switch (level) {
+                case 6 -> 1.15;
+                case 7 -> 1.20;
+                case 8 -> 1.25;
+                case 9 -> 1.30;
+                default -> 1.35;
+            };
+            if (rng.nextDouble() < critChance) {
+                damage *= critMult;
+                victim.getWorld().spawnParticle(Particle.CRIT, victim.getLocation().add(0, 1.0, 0), 8, 0.3, 0.3, 0.3, 0.1);
+            }
         }
         if (level >= 8) {
             ComboState cs = comboMap.computeIfAbsent(attacker.getUniqueId(), ignored -> new ComboState(0, 0L));
@@ -2429,16 +2441,11 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
                 damage += triggerThreeHitSkill(attacker, victim, level);
             }
         }
-        if (level >= 10 && rng.nextDouble() < 0.20) {
-            damage *= 1.45;
-            victim.getWorld().spawnParticle(Particle.ENCHANTED_HIT, victim.getLocation().add(0, 1, 0), 16, 0.4, 0.5, 0.4, 0.1);
-            attacker.sendActionBar(plainBold("[전설 일격!] 폭발 피해!", NamedTextColor.GOLD));
-        }
-
         event.setDamage(damage);
 
         if (level >= 6) {
-            double heal = Math.min(4.0, damage * 0.12);
+            double lifestealRate = (level >= 10) ? 0.08 : (level >= 8 ? 0.06 : 0.04);
+            double heal = Math.min(2.5, damage * lifestealRate);
             AttributeInstance maxHpAttr = attacker.getAttribute(Attribute.MAX_HEALTH);
             double maxHp = (maxHpAttr != null) ? maxHpAttr.getValue() : 20.0;
             attacker.setHealth(Math.min(maxHp, attacker.getHealth() + heal));
@@ -2721,7 +2728,7 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
         return t == EntityType.SHULKER || t == EntityType.WITHER || t == EntityType.ENDER_DRAGON || t == EntityType.WARDEN;
     }
 
-    // 방어구 실시간 동기화 (기본 방어력은 절대 건드리지 않음!)
+    // 방어구 & 무기 공속 실시간 동기화 (기본 방어력은 절대 건드리지 않음!)
     private void syncPlayerArmorEffects(Player player, long now) {
         double speedBonus = 0.0;
         double hpBonus = 0.0;
@@ -2767,6 +2774,13 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
                 hpBonus, AttributeModifier.Operation.ADD_NUMBER);
         updateTransientModifier(player.getAttribute(Attribute.KNOCKBACK_RESISTANCE), modKbResKey,
                 Math.min(0.85, kbRes), AttributeModifier.Operation.ADD_NUMBER);
+
+        // +6 이상 근접 무기 공격 속도 향상 (+6: +5% ~ +10: +25%)
+        ItemStack mainHand = player.getInventory().getItemInMainHand();
+        double atkSpeedBonus = (getEquipSub(mainHand) == EquipSub.MELEE && getEnhanceLevel(mainHand) >= 6)
+                ? (getEnhanceLevel(mainHand) - 5) * 0.05 : 0.0;
+        updateTransientModifier(player.getAttribute(Attribute.ATTACK_SPEED), modAtkSpeedKey,
+                atkSpeedBonus, AttributeModifier.Operation.MULTIPLY_SCALAR_1);
     }
 
     private void updateTransientModifier(AttributeInstance attr, NamespacedKey key,
@@ -2783,6 +2797,8 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
     private void clearArmorModifiers(Player player) {
         AttributeInstance sp = player.getAttribute(Attribute.MOVEMENT_SPEED);
         if (sp != null) sp.removeModifier(modSpeedKey);
+        AttributeInstance asp = player.getAttribute(Attribute.ATTACK_SPEED);
+        if (asp != null) asp.removeModifier(modAtkSpeedKey);
         AttributeInstance kb = player.getAttribute(Attribute.KNOCKBACK_RESISTANCE);
         if (kb != null) kb.removeModifier(modKbResKey);
         AttributeInstance hp = player.getAttribute(Attribute.MAX_HEALTH);
@@ -3481,12 +3497,12 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
         inv.setItem(11, simpleIcon(Material.ANVIL, plainBold("라이트 강화 표 (+1~+10)", NamedTextColor.AQUA), enhLore));
 
         inv.setItem(13, simpleIcon(Material.DIAMOND_PICKAXE, plainBold("강화 스킬 · 귀속 · 전승", NamedTextColor.GOLD), List.of(
-                plain("곡괭이: 기본 2×2 / Shift+우클릭 3×3 피버", NamedTextColor.AQUA),
-                plain("  +8: 10초 | +9: 15초 | +10: 20초 (종료 후 60초 쿨)", NamedTextColor.WHITE),
-                plain("검·활 3타: +8 화염 / +9 낙뢰 / +10 뇌화 폭발", NamedTextColor.LIGHT_PURPLE),
+                plain("곡괭이: 효율 7 상한 / +7 성급함·신속·야간투시", NamedTextColor.AQUA),
+                plain("  기본 2×2 / Shift+우클릭 3×3 피버 (10/15/20초)", NamedTextColor.WHITE),
+                plain("무기: 날카로움 5 상한 / +6~+10 치명·흡혈·공속", NamedTextColor.LIGHT_PURPLE),
+                plain("  3타 스킬: +8 화염 / +9 낙뢰 / +10 뇌화 폭발", NamedTextColor.WHITE),
                 plain("괭이: +6 1×1 / +8 3×3 / +10 5×5 자동 수확·재파종", NamedTextColor.GREEN),
-                plain("방식 2: 강화/각인 장비 사망 시 100% 보존!", NamedTextColor.YELLOW),
-                plain("네더라이트 업그레이드 시 100% 전승!", NamedTextColor.YELLOW)
+                plain("방식 2: 사망 보존 & 네더라이트 100% 전승!", NamedTextColor.YELLOW)
         )));
 
         inv.setItem(15, simpleIcon(Material.NETHER_STAR, plainBold("각인 138종 · 밸런스 캡", NamedTextColor.LIGHT_PURPLE), List.of(

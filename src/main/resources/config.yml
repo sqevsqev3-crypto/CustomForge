@@ -24,9 +24,8 @@ npc:
   skin-signature: ""
 
 # +7 ~ +10강 4단계 자동 진화 무기 스킨 훅 (item_model + 서버 리소스팩)
-# ※ 서버 리소스팩이 적용되기 전에는 false로 두면 깨진 텍스처 없이 안전합니다!
 skins:
-  enabled: false
+  enabled: true
   apply-to-armor: false
   namespace: "customforge"
 

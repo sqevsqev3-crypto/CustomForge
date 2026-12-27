@@ -60,6 +60,7 @@ import org.bukkit.entity.Monster;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
 import org.bukkit.entity.Tameable;
+import org.bukkit.entity.Trident;
 import org.bukkit.entity.Villager;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -545,7 +546,7 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
 
         if (skinHelper != null) {
             skinHelper.configure(
-                    cfg.getBoolean("skins.enabled", false),
+                    cfg.getBoolean("skins.enabled", true),
                     cfg.getBoolean("skins.apply-to-armor", false),
                     cfg.getString("skins.namespace", "customforge")
             );
@@ -1511,14 +1512,31 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
                 }
                 case WEAPON -> {
                     if (mat == Material.BOW) {
-                        int pwr = Math.min(5, safeLvl); // 힘도 5 상한으로 통일
+                        int pwr = Math.min(5, safeLvl); // 힘 V 상한
                         meta.addEnchant(Enchantment.POWER, pwr, true);
                         if (safeLvl >= 4) meta.addEnchant(Enchantment.INFINITY, 1, true);
                     } else if (mat == Material.CROSSBOW) {
                         meta.addEnchant(Enchantment.PIERCING, Math.min(4, safeLvl), true);
                         if (safeLvl >= 4) meta.addEnchant(Enchantment.QUICK_CHARGE, safeLvl >= 8 ? 3 : 2, true);
+                    } else if (mat == Material.TRIDENT) {
+                        // 삼지창(창): 찌르기 V + 충성 III (관통 연격 + 투척 전천후)
+                        meta.addEnchant(Enchantment.IMPALING, Math.min(5, safeLvl), true);
+                        if (safeLvl >= 4) meta.addEnchant(Enchantment.LOYALTY, 3, true);
+                    } else if (mat == Material.MACE) {
+                        // 철퇴: 육중 IV 상한 + 돌파 I~III (날카로움·공속 대신 방어 관통 중무기)
+                        int density = switch (safeLvl) {
+                            case 1 -> 1;
+                            case 2 -> 2;
+                            case 3, 4 -> 3;
+                            default -> 4;
+                        };
+                        meta.addEnchant(Enchantment.DENSITY, density, true);
+                        if (safeLvl >= 6) {
+                            int breach = (safeLvl >= 10) ? 3 : (safeLvl >= 8 ? 2 : 1);
+                            meta.addEnchant(Enchantment.BREACH, breach, true);
+                        }
                     } else {
-                        // 날카로움 5 상한 고정
+                        // 검: 날카로움 V 상한 + 휩쓸기 II
                         int sharp = Math.min(5, safeLvl);
                         meta.addEnchant(Enchantment.SHARPNESS, sharp, true);
                         if (safeLvl >= 4 && mat.name().endsWith("_SWORD")) {
@@ -1749,9 +1767,11 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
                 yield "기본 효율·내구성 증가";
             }
             case AXE -> {
-                if (lvl >= 10) yield "32칸 일괄 벌목 · 수리50%할인 · 자석 · 수선";
-                if (lvl == 9) yield "16칸 일괄 벌목 · 수리50%할인 · 자석 · 수선";
-                if (lvl >= 6) yield "16칸 일괄 벌목 · 자석 · 수선";
+                if (lvl >= 10) yield "32칸 벌목 · 강타+28% · 치명25%(1.5x) · 흡혈6% · 3타 폭발";
+                if (lvl == 9) yield "16칸 벌목 · 강타+22% · 치명20%(1.45x) · 흡혈5% · 3타 낙뢰";
+                if (lvl == 8) yield "16칸 벌목 · 강타+18% · 치명16%(1.35x) · 흡혈4% · 3타 화염";
+                if (lvl == 7) yield "16칸 벌목 · 강타+14% · 치명13%(1.3x) · 흡혈3% · 3슬롯";
+                if (lvl >= 6) yield "16칸 벌목 · 강타+10% · 치명10%(1.25x) · 흡혈3% · 수선";
                 if (lvl >= 4) yield "자석 손길 · 수선 · 2슬롯";
                 yield "기본 효율·내구성 증가";
             }
@@ -1770,14 +1790,42 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
                 if (lvl >= 4) yield "자석 손길 · 수선 · 2슬롯";
                 yield "기본 효율·내구성 증가";
             }
-            case MELEE, RANGED -> {
+            case MELEE -> {
+                if (mat == Material.MACE) {
+                    if (lvl >= 10) yield "육중IV·돌파III · 충격파 감속 · 치명20%(1.4x) · 3타 뇌화";
+                    if (lvl == 9) yield "육중IV·돌파II · 충격파 감속 · 치명16%(1.35x) · 3타 낙뢰";
+                    if (lvl == 8) yield "육중IV·돌파II · 충격파 감속 · 치명12%(1.3x) · 3타 화염";
+                    if (lvl == 7) yield "육중IV·돌파I · 충격파 감속 · 치명10%(1.25x) · 3슬롯";
+                    if (lvl == 6) yield "육중IV·돌파I · 충격파 감속 · 치명8%(1.2x) · 수선";
+                    if (lvl >= 4) yield "육중III~IV · 수선 · 2슬롯";
+                    yield "기본 육중·내구성 증가";
+                }
+                if (mat == Material.TRIDENT) {
+                    if (lvl >= 10) yield "찌르기V·충성III · 관통+35% · 치명32%(1.4x) · 공속+15% · 3타 뇌화";
+                    if (lvl == 9) yield "찌르기V·충성III · 관통+28% · 치명26%(1.35x) · 공속+12% · 3타 낙뢰";
+                    if (lvl == 8) yield "찌르기V·충성III · 관통+22% · 치명22%(1.3x) · 공속+10% · 3타 화염";
+                    if (lvl == 7) yield "찌르기V·충성III · 관통+16% · 치명18%(1.25x) · 공속+8% · 3슬롯";
+                    if (lvl == 6) yield "찌르기V·충성III · 관통+12% · 치명15%(1.2x) · 공속+5% · 수선";
+                    if (lvl >= 4) yield "찌르기IV~V · 충성III · 수선 · 2슬롯";
+                    yield "기본 찌르기·내구성 증가";
+                }
+                // 검: 빠른 연타 + 흡혈 유지력 + 3타 폭발
                 if (lvl >= 10) yield "3타 뇌화 폭발 · 치명35%(1.35x) · 흡혈8% · 공속+25%";
                 if (lvl == 9) yield "3타 낙뢰 참격 · 치명30%(1.3x) · 흡혈6% · 공속+20%";
                 if (lvl == 8) yield "3타 화염 참격 · 치명24%(1.25x) · 흡혈6% · 공속+15%";
                 if (lvl == 7) yield "치명18%(1.2x) · 흡혈4% · 공속+10% · 3슬롯";
                 if (lvl == 6) yield "치명12%(1.15x) · 흡혈4% · 공속+5% · 수선";
-                if (lvl >= 4) yield (mat == Material.BOW ? "무한 화살" : "범위 베기") + " · 수선 · 2슬롯";
+                if (lvl >= 4) yield "범위 베기(휩쓸기II) · 수선 · 2슬롯";
                 yield "기본 공격력·내구성 증가";
+            }
+            case RANGED -> {
+                if (lvl >= 10) yield "3타 뇌화 폭발 · 치명40%(1.45x) · 탄속+30% · 명중 신속II";
+                if (lvl == 9) yield "3타 낙뢰 강타 · 치명34%(1.4x) · 탄속+24% · 명중 신속I";
+                if (lvl == 8) yield "3타 화염 폭발 · 치명28%(1.35x) · 탄속+18% · 명중 신속I";
+                if (lvl == 7) yield "치명22%(1.3x) · 탄속+12% · 명중 신속I · 3슬롯";
+                if (lvl == 6) yield "치명15%(1.2x) · 탄속+8% · 명중 신속I · 수선";
+                if (lvl >= 4) yield (mat == Material.BOW ? "무한 화살" : "빠른 장전II") + " · 수선 · 2슬롯";
+                yield (mat == Material.BOW ? "기본 힘" : "기본 관통") + "·내구성 증가";
             }
             case HELMET, CHESTPLATE, LEGGINGS, BOOTS -> {
                 if (lvl >= 10) yield "이속+10% · 체력+1칸 · 수리50%할인 · 내구경감 · 수선";
@@ -2540,7 +2588,19 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
         if (!isForgedItem(bow)) return;
         Entity proj = event.getProjectile();
         PersistentDataContainer pdc = proj.getPersistentDataContainer();
-        pdc.set(arrowLevelKey, PersistentDataType.INTEGER, getEnhanceLevel(bow));
+        int bowLvl = getEnhanceLevel(bow);
+        pdc.set(arrowLevelKey, PersistentDataType.INTEGER, bowLvl);
+        // 활/쇠뇌 전용 강화 특성: +6~+10 탄속 증가 (+8% ~ +30%)
+        if (bowLvl >= 6) {
+            double velMult = switch (bowLvl) {
+                case 6 -> 1.08;
+                case 7 -> 1.12;
+                case 8 -> 1.18;
+                case 9 -> 1.24;
+                default -> 1.30;
+            };
+            proj.setVelocity(proj.getVelocity().multiply(velMult));
+        }
         Imprint i1 = getActiveImprint(bow, 1);
         Imprint i2 = getActiveImprint(bow, 2);
         Imprint i3 = getActiveImprint(bow, 3);
@@ -2634,6 +2694,7 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
 
         Player attacker = null;
         ItemStack heldWeapon = null;
+        Material weaponMat = null;
         int level = 0;
         boolean ranged = false;
         Imprint[] imps = new Imprint[3];
@@ -2645,7 +2706,8 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
             EquipSub sub = getEquipSub(heldWeapon);
             if (isForgedItem(heldWeapon) && (sub == EquipSub.MELEE || sub == EquipSub.AXE
                     || sub == EquipSub.PICKAXE || sub == EquipSub.HOE || sub == EquipSub.ROD)) {
-                // 도끼도 광전사 전투 축으로 무기 강화 효과(+6~+10 치명·흡혈·3타) 적용!
+                weaponMat = heldWeapon.getType();
+                // 검·삼지창·철퇴·전투도끼는 각자 고유 강화 스탯 프로파일 적용!
                 level = (sub == EquipSub.MELEE || sub == EquipSub.AXE) ? getEnhanceLevel(heldWeapon) : 0;
                 imps[0] = getActiveImprint(heldWeapon, 1);
                 imps[1] = getActiveImprint(heldWeapon, 2);
@@ -2653,21 +2715,32 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
             }
         } else if (event.getDamager() instanceof Projectile proj && proj.getShooter() instanceof Player p) {
             attacker = p;
-            ranged = true;
-            PersistentDataContainer pdc = proj.getPersistentDataContainer();
-            level = pdc.getOrDefault(arrowLevelKey, PersistentDataType.INTEGER, 0);
-            imps[0] = Imprint.fromName(pdc.get(arrowImp1Key, PersistentDataType.STRING));
-            imps[1] = Imprint.fromName(pdc.get(arrowImp2Key, PersistentDataType.STRING));
-            imps[2] = Imprint.fromName(pdc.get(arrowImp3Key, PersistentDataType.STRING));
-            Double ox = pdc.get(arrowOriginXKey, PersistentDataType.DOUBLE);
-            Double oy = pdc.get(arrowOriginYKey, PersistentDataType.DOUBLE);
-            Double oz = pdc.get(arrowOriginZKey, PersistentDataType.DOUBLE);
-            if (ox != null && oy != null && oz != null) {
-                shootDist = victim.getLocation().distance(new Location(victim.getWorld(), ox, oy, oz));
+            if (proj instanceof Trident thrownTrident) {
+                ItemStack tItem = thrownTrident.getItemStack();
+                if (isForgedItem(tItem)) {
+                    weaponMat = Material.TRIDENT;
+                    level = getEnhanceLevel(tItem);
+                    imps[0] = getActiveImprint(tItem, 1);
+                    imps[1] = getActiveImprint(tItem, 2);
+                    imps[2] = getActiveImprint(tItem, 3);
+                }
+            } else {
+                ranged = true;
+                PersistentDataContainer pdc = proj.getPersistentDataContainer();
+                level = pdc.getOrDefault(arrowLevelKey, PersistentDataType.INTEGER, 0);
+                imps[0] = Imprint.fromName(pdc.get(arrowImp1Key, PersistentDataType.STRING));
+                imps[1] = Imprint.fromName(pdc.get(arrowImp2Key, PersistentDataType.STRING));
+                imps[2] = Imprint.fromName(pdc.get(arrowImp3Key, PersistentDataType.STRING));
+                Double ox = pdc.get(arrowOriginXKey, PersistentDataType.DOUBLE);
+                Double oy = pdc.get(arrowOriginYKey, PersistentDataType.DOUBLE);
+                Double oz = pdc.get(arrowOriginZKey, PersistentDataType.DOUBLE);
+                if (ox != null && oy != null && oz != null) {
+                    shootDist = victim.getLocation().distance(new Location(victim.getWorld(), ox, oy, oz));
+                }
+                int lt = pdc.getOrDefault(arrowLootingTierKey, PersistentDataType.INTEGER, 0);
+                boolean dbl = pdc.getOrDefault(arrowDoubleLootKey, PersistentDataType.BYTE, (byte) 0) == 1;
+                lastRangedHit.put(victim.getUniqueId(), new RangedHitInfo(p.getUniqueId(), lt, dbl, now + 5_000L));
             }
-            int lt = pdc.getOrDefault(arrowLootingTierKey, PersistentDataType.INTEGER, 0);
-            boolean dbl = pdc.getOrDefault(arrowDoubleLootKey, PersistentDataType.BYTE, (byte) 0) == 1;
-            lastRangedHit.put(victim.getUniqueId(), new RangedHitInfo(p.getUniqueId(), lt, dbl, now + 5_000L));
         }
 
         if (attacker == null) return;
@@ -2808,23 +2881,123 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
             bleedMap.put(victim.getUniqueId(), new BleedState(3));
         }
 
-        // 무기 강화 효과 (+6부터 치명타 확률·피해 상승, 흡혈 소량, +8~+10 3타 스킬)
+        // 무기별 특화 강화 효과 (+6~+10): 검 / 도끼 / 삼지창(창) / 철퇴 / 활·쇠뇌 완전 분리!
+        boolean isMace = (weaponMat == Material.MACE);
+        boolean isTrident = (weaponMat == Material.TRIDENT);
+        boolean isAxe = (weaponMat != null && weaponMat.name().endsWith("_AXE"));
         boolean triggeredCrit = false;
+
         if (level >= 6) {
-            double critChance = switch (level) {
-                case 6 -> 0.12;
-                case 7 -> 0.18;
-                case 8 -> 0.24;
-                case 9 -> 0.30;
-                default -> 0.35;
-            };
-            double critMult = switch (level) {
-                case 6 -> 1.15;
-                case 7 -> 1.20;
-                case 8 -> 1.25;
-                case 9 -> 1.30;
-                default -> 1.35;
-            };
+            // 1) 무기별 고유 기본 배율 / 유틸 효과
+            if (isTrident) {
+                // 삼지창(창): 관통 피해 +12% ~ +35%
+                double pierceBonus = switch (level) {
+                    case 6 -> 1.12;
+                    case 7 -> 1.16;
+                    case 8 -> 1.22;
+                    case 9 -> 1.28;
+                    default -> 1.35;
+                };
+                damage *= pierceBonus;
+            } else if (isAxe) {
+                // 전투 도끼: 중량 강타 +10% ~ +28%
+                double heavyBonus = switch (level) {
+                    case 6 -> 1.10;
+                    case 7 -> 1.14;
+                    case 8 -> 1.18;
+                    case 9 -> 1.22;
+                    default -> 1.28;
+                };
+                damage *= heavyBonus;
+            } else if (isMace) {
+                // 철퇴: 충격파 감속 II 부여 (묵직한 둔기 정체성)
+                victim.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 40, 1));
+            } else if (ranged) {
+                // 활/쇠뇌: 명중 시 카이팅 신속 I (+10강 신속 II)
+                attacker.addPotionEffect(new PotionEffect(PotionEffectType.SPEED,
+                        level >= 10 ? 50 : 40, level >= 10 ? 1 : 0, true, false, true));
+            }
+
+            // 2) 무기별 고유 치명타 확률 & 배율
+            double critChance;
+            double critMult;
+            if (ranged) {
+                critChance = switch (level) {
+                    case 6 -> 0.15;
+                    case 7 -> 0.22;
+                    case 8 -> 0.28;
+                    case 9 -> 0.34;
+                    default -> 0.40;
+                };
+                critMult = switch (level) {
+                    case 6 -> 1.20;
+                    case 7 -> 1.30;
+                    case 8 -> 1.35;
+                    case 9 -> 1.40;
+                    default -> 1.45;
+                };
+            } else if (isMace) {
+                critChance = switch (level) {
+                    case 6 -> 0.08;
+                    case 7 -> 0.10;
+                    case 8 -> 0.12;
+                    case 9 -> 0.16;
+                    default -> 0.20;
+                };
+                critMult = switch (level) {
+                    case 6 -> 1.20;
+                    case 7 -> 1.25;
+                    case 8 -> 1.30;
+                    case 9 -> 1.35;
+                    default -> 1.40;
+                };
+            } else if (isTrident) {
+                critChance = switch (level) {
+                    case 6 -> 0.15;
+                    case 7 -> 0.18;
+                    case 8 -> 0.22;
+                    case 9 -> 0.26;
+                    default -> 0.32;
+                };
+                critMult = switch (level) {
+                    case 6 -> 1.20;
+                    case 7 -> 1.25;
+                    case 8 -> 1.30;
+                    case 9 -> 1.35;
+                    default -> 1.40;
+                };
+            } else if (isAxe) {
+                critChance = switch (level) {
+                    case 6 -> 0.10;
+                    case 7 -> 0.13;
+                    case 8 -> 0.16;
+                    case 9 -> 0.20;
+                    default -> 0.25;
+                };
+                critMult = switch (level) {
+                    case 6 -> 1.25;
+                    case 7 -> 1.30;
+                    case 8 -> 1.35;
+                    case 9 -> 1.45;
+                    default -> 1.50;
+                };
+            } else {
+                // 검: 빠른 연타형 표준 치명타
+                critChance = switch (level) {
+                    case 6 -> 0.12;
+                    case 7 -> 0.18;
+                    case 8 -> 0.24;
+                    case 9 -> 0.30;
+                    default -> 0.35;
+                };
+                critMult = switch (level) {
+                    case 6 -> 1.15;
+                    case 7 -> 1.20;
+                    case 8 -> 1.25;
+                    case 9 -> 1.30;
+                    default -> 1.35;
+                };
+            }
             if (hasImprint(attacker.getInventory().getHelmet(), Imprint.HELM_MYTH_OMNISCIENCE)) {
                 critMult += 0.10;
             }
@@ -2859,6 +3032,11 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
             }
         }
 
+        // 철퇴 낙하 강타 폭주 방지 상한 (던전 보스 1방 붕괴 방지 · 최대 38 HP = 하트 19칸)
+        if (isMace && damage > 38.0) {
+            damage = 38.0;
+        }
+
         // [처형인의 심판]: HP 18% 이하 일반 몹 즉결 처형 (보스·중간보스·플레이어 완전 면역!)
         if (containsImprint(imps, Imprint.MELEE_MYTH_EXECUTION)
                 && !(victim instanceof Player)
@@ -2874,7 +3052,7 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
 
         event.setDamage(damage);
 
-        // 도끼 신화 [혈월의 포식자]: +10강 흡혈 중복 방지를 위해 흡혈 대신 피의 보호막(흡수 +4 HP, 6초, 쿨 8초) 부여!
+        // 흡혈은 검(4~8%)과 전투 도끼(3~6%) 전용! 활·쇠뇌·삼지창·철퇴는 각자의 정체성 유지
         if (containsImprint(imps, Imprint.AXE_MYTH_BLOOD_MOON)) {
             if (now >= bloodMoonCooldowns.getOrDefault(attacker.getUniqueId(), 0L)) {
                 bloodMoonCooldowns.put(attacker.getUniqueId(), now + 8_000L);
@@ -2882,8 +3060,18 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
                 attacker.getWorld().spawnParticle(Particle.CRIMSON_SPORE, attacker.getLocation().add(0, 1.0, 0), 14, 0.4, 0.5, 0.4, 0.02);
                 attacker.sendActionBar(plainBold("[혈월의 포식자!] 피의 보호막 전개!", NamedTextColor.RED));
             }
-        } else if (level >= 6) {
-            double lifestealRate = (level >= 10) ? 0.08 : (level >= 8 ? 0.06 : 0.04);
+        } else if (level >= 6 && !ranged && !isMace && !isTrident) {
+            double lifestealRate;
+            if (isAxe) {
+                lifestealRate = switch (level) {
+                    case 6, 7 -> 0.03;
+                    case 8 -> 0.04;
+                    case 9 -> 0.05;
+                    default -> 0.06;
+                };
+            } else {
+                lifestealRate = (level >= 10) ? 0.08 : (level >= 8 ? 0.06 : 0.04);
+            }
             double heal = Math.min(2.5, damage * lifestealRate);
             AttributeInstance maxHpAttr = attacker.getAttribute(Attribute.MAX_HEALTH);
             double maxHp = (maxHpAttr != null) ? maxHpAttr.getValue() : 20.0;
@@ -3373,11 +3561,24 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
         updateTransientModifier(player.getAttribute(Attribute.KNOCKBACK_RESISTANCE), modKbResKey,
                 Math.min(0.85, kbRes), AttributeModifier.Operation.ADD_NUMBER);
 
-        // +6 이상 근접 무기 및 도끼 공격 속도 향상 (+6: +5% ~ +10: +25%)
+        // 공속 보너스는 검(+5%~+25%)과 삼지창(+5%~+15%) 전용! 도끼·철퇴·활은 중량/원거리 정체성 유지
         ItemStack mainHand = player.getInventory().getItemInMainHand();
-        EquipSub mainSub = getEquipSub(mainHand);
-        double atkSpeedBonus = ((mainSub == EquipSub.MELEE || mainSub == EquipSub.AXE) && getEnhanceLevel(mainHand) >= 6)
-                ? (getEnhanceLevel(mainHand) - 5) * 0.05 : 0.0;
+        int mainLvl = isForgedItem(mainHand) ? getEnhanceLevel(mainHand) : 0;
+        double atkSpeedBonus = 0.0;
+        if (mainLvl >= 6 && mainHand != null) {
+            Material mType = mainHand.getType();
+            if (mType.name().endsWith("_SWORD")) {
+                atkSpeedBonus = (mainLvl - 5) * 0.05;
+            } else if (mType == Material.TRIDENT) {
+                atkSpeedBonus = switch (mainLvl) {
+                    case 6 -> 0.05;
+                    case 7 -> 0.08;
+                    case 8 -> 0.10;
+                    case 9 -> 0.12;
+                    default -> 0.15;
+                };
+            }
+        }
         updateTransientModifier(player.getAttribute(Attribute.ATTACK_SPEED), modAtkSpeedKey,
                 atkSpeedBonus, AttributeModifier.Operation.MULTIPLY_SCALAR_1);
     }
@@ -5182,6 +5383,24 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
                     player.sendMessage(Component.text("[관리자] [신화] " + imp.label + " 도감 해금 완료!", NamedTextColor.RED));
                 }
             }
+            case "toggleskins", "스킨활성화" -> {
+                boolean next = !skinHelper.isSkinsEnabled();
+                if (args.length >= 2) {
+                    next = args[1].equalsIgnoreCase("on") || args[1].equalsIgnoreCase("true") || args[1].equals("켜기");
+                }
+                getConfig().set("skins.enabled", next);
+                saveConfig();
+                skinHelper.configure(next, getConfig().getBoolean("skins.apply-to-armor", false),
+                        getConfig().getString("skins.namespace", "customforge"));
+                if (sender instanceof Player player) {
+                    ItemStack held = player.getInventory().getItemInMainHand();
+                    if (getEquipSub(held) != null && isForgedItem(held)) {
+                        applyEnhancementsToItem(held, getEnhanceLevel(held), getImprint(held, 1), getImprint(held, 2), getImprint(held, 3));
+                    }
+                }
+                sender.sendMessage(Component.text("[관리자] +7~+10 무기 진화 스킨을 " + (next ? "ON (활성화)" : "OFF (비활성화)") + "로 저장했습니다!",
+                        next ? NamedTextColor.GREEN : NamedTextColor.YELLOW));
+            }
             case "setlevel", "강화설정" -> {
                 if (!(sender instanceof Player player)) return true;
                 if (args.length < 2) {
@@ -5223,7 +5442,7 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
         if (name.equals("forgeadmin")) {
             if (args.length == 1) {
                 String p = args[0].toLowerCase(Locale.ROOT);
-                return List.of("리로드", "뽑기권지급", "방지권지급", "선택권지급", "전설권지급", "신화권지급", "파편지급", "신화해금", "강화설정")
+                return List.of("리로드", "뽑기권지급", "방지권지급", "선택권지급", "전설권지급", "신화권지급", "파편지급", "신화해금", "스킨활성화", "강화설정")
                         .stream().filter(s -> s.startsWith(p)).toList();
             }
             if (args.length == 2 && (args[0].equals("강화설정") || args[0].equalsIgnoreCase("setlevel"))) {

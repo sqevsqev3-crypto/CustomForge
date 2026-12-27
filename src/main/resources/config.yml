@@ -1,5 +1,7 @@
 # ==============================================================================
-# CustomForge v1.1.0 설정 파일 (최종 밸런스 잠금본 · 하루 2시간 라이트 기준)
+# CustomForge v1.2.0 설정 파일
+# - 신화 36종(3번 슬롯 전용) · 영구 신화 도감 · 중복 파편(3개 확정)
+# - 전설/신화 랜덤권 · 마네킹 NPC · +7~+10 item_model 스킨 훅
 # ==============================================================================
 
 # 경제 플러그인 연동 (VaultUnlocked + EssentialsX)
@@ -11,12 +13,22 @@ currency:
   unit: "원"
   internal-starting-balance: 5000
 
-# 마을 대장장이 NPC 설정
+# 마을 대장장이 NPC 설정 (Paper 26.3 네이티브 Mannequin)
 npc:
   allow-user-command: false
-  profession: "TOOLSMITH"
   display-name: "대장장이"
-  subtitle: "우클릭으로 강화 · 각인 · 목장 교환"
+  subtitle: "우클릭으로 강화 · 각인 · 신화 도감"
+  # 선택적 마네킹 스킨 (마인크래프트 닉네임 또는 base64 texture/signature)
+  skin-name: ""
+  skin-texture: ""
+  skin-signature: ""
+
+# +7 ~ +10강 4단계 자동 진화 무기 스킨 훅 (item_model + 서버 리소스팩)
+# ※ 서버 리소스팩이 적용되기 전에는 false로 두면 깨진 텍스처 없이 안전합니다!
+skins:
+  enabled: false
+  apply-to-armor: false
+  namespace: "customforge"
 
 # 바닐라 인챈트 4중 차단 & 탐험 보상 재활용
 vanilla-block:
@@ -26,7 +38,7 @@ vanilla-block:
   convert-loot-books-to-tickets: true
   strip-vanilla-enchant-gear: true
 
-# 하락 방지권 · 각인 뽑기 비용 · 어려운 천장
+# 하락 방지권 · 각인 뽑기 비용 · 천장 · 신화 0.15% (3번 슬롯 전용)
 forge:
   protect-ticket-price: 6000
   gacha-cost-money: 2500
@@ -38,6 +50,8 @@ forge:
   chance-rare: 0.30
   chance-epic: 0.12
   chance-legendary: 0.03
+  # 3번 슬롯(+7) 일반 뽑기에서 신화가 등장할 확률 (0.0015 = 0.15%, 주 획득처는 최종 던전)
+  chance-mythic-slot3: 0.0015
 
 # 목장 물자 교환소 (현실 자정 KST 기준 일일 한도)
 ranch:
@@ -46,12 +60,16 @@ ranch:
   rabbit-daily-limit: 2
   premium-daily-limit: 1
 
-# 곡괭이 피버 (Shift + 우클릭 · 종료 후 60초 계정 공유 휴식)
+# 곡괭이 피버 (Shift + 우클릭 · 종료 후 계정 공유 휴식)
 fever:
   cooldown-seconds: 60
   duration-lv8: 10
   duration-lv9: 15
   duration-lv10: 20
+  # 신화 [초신성 피버] 전용 (10초 고압축, 50초 쿨, 광석 드롭 +45%)
+  supernova-duration-seconds: 10
+  supernova-cooldown-seconds: 50
+  supernova-ore-bonus: 0.45
 
 # 장비 강화 단계별 비용 · 확률 · 장인의 기운(실패 천장, 0 = 없음)
 enhance-levels:

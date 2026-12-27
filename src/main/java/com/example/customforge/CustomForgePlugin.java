@@ -1,5 +1,9 @@
 package com.example.customforge;
 
+import com.example.customforge.ForgeEnums.EquipCategory;
+import com.example.customforge.ForgeEnums.EquipSub;
+import com.example.customforge.ForgeEnums.Imprint;
+import com.example.customforge.ForgeEnums.Rarity;
 import java.io.File;
 import java.io.IOException;
 import java.time.Duration;
@@ -24,7 +28,6 @@ import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.title.Title;
 import org.bukkit.Bukkit;
-import org.bukkit.Color;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
@@ -49,15 +52,14 @@ import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.enchantments.Enchantment;
-import org.bukkit.entity.Display;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.Item;
 import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Monster;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
 import org.bukkit.entity.Tameable;
-import org.bukkit.entity.TextDisplay;
 import org.bukkit.entity.Villager;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -73,6 +75,7 @@ import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
+import org.bukkit.event.entity.EntityPotionEffectEvent;
 import org.bukkit.event.entity.EntityShootBowEvent;
 import org.bukkit.event.entity.EntityTransformEvent;
 import org.bukkit.event.entity.FoodLevelChangeEvent;
@@ -85,12 +88,14 @@ import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.inventory.PrepareAnvilEvent;
 import org.bukkit.event.inventory.PrepareGrindstoneEvent;
 import org.bukkit.event.inventory.PrepareSmithingEvent;
+import org.bukkit.event.player.PlayerExpChangeEvent;
 import org.bukkit.event.player.PlayerFishEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerItemDamageEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerToggleSneakEvent;
 import org.bukkit.event.vehicle.VehicleEnterEvent;
 import org.bukkit.event.world.LootGenerateEvent;
 import org.bukkit.inventory.AnvilInventory;
@@ -130,7 +135,7 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
 
     private static final long AUTOSAVE_INTERVAL_TICKS = 1_200L;
     private static final long TICK_SYNC_INTERVAL_TICKS = 20L;
-    private static final long SECOND_CHANCE_COOLDOWN_MS = 300_000L;
+    private static final long SECOND_CHANCE_COOLDOWN_MS = 180_000L; // 생존기 3분 공유 쿨타임
     private static final long LAVA_BUFF_COOLDOWN_MS = 20_000L;
     private static final long COMBO_RESET_MS = 5_000L;
     private static final int MAX_PLACED_TRACK_PER_CHUNK = 4_096;
@@ -139,14 +144,24 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
             10, 11, 12, 13, 14, 15, 16,
             19, 20, 21, 22, 23, 24, 25
     };
+    private static final int[] CODEX_SLOTS = {
+            10, 11, 12, 13, 14, 15, 16,
+            19, 20, 21, 22, 23, 24, 25,
+            28, 29, 30, 31, 32, 33, 34,
+            37, 38, 39, 40, 41, 42, 43
+    };
 
     // NPC 키
     private NamespacedKey npcTagKey;
     private NamespacedKey npcLabelOwnerKey;
 
-    // 아이템 · 티켓 · 전승 PDC 키
+    // 아이템 · 티켓 · 전승 · 스킨 PDC 키
     private NamespacedKey forgeTicketKey;
     private NamespacedKey protectTicketKey;
+    private NamespacedKey legendaryTicketKey;
+    private NamespacedKey mythicTicketKey;
+    private NamespacedKey skinDisabledKey;
+    private NamespacedKey dungeonBossKey;
     private NamespacedKey forgeManagedKey;
     private NamespacedKey forgeUidKey;
     private NamespacedKey enhanceLevelKey;
@@ -191,9 +206,11 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
     private long internalStartingBalance = 5_000L;
 
     private boolean allowUserCommand = false;
-    private String npcProfessionName = "TOOLSMITH";
     private String npcDisplayName = "대장장이";
-    private String npcSubtitle = "우클릭으로 강화 · 각인 · 목장 교환";
+    private String npcSubtitle = "우클릭으로 강화 · 각인 · 신화 도감";
+    private String npcSkinName = "";
+    private String npcSkinTexture = "";
+    private String npcSkinSignature = "";
 
     private boolean blockEnchantTable = true;
     private boolean blockAnvilEnchant = true;
@@ -211,6 +228,7 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
     private double chanceRare = 0.30;
     private double chanceEpic = 0.12;
     private double chanceLegendary = 0.03;
+    private double chanceMythicSlot3 = 0.0015;
 
     private ZoneId ranchZone = ZoneId.of("Asia/Seoul");
     private int ranchFreshLimit = 2;
@@ -221,6 +239,14 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
     private int feverDur8 = 10;
     private int feverDur9 = 15;
     private int feverDur10 = 20;
+    private int supernovaDurSec = 10;
+    private int supernovaCooldownSec = 50;
+    private double supernovaOreBonus = 0.45;
+
+    // 경량 분리 모듈
+    private final MythicCodexManager mythicCodex = new MythicCodexManager();
+    private ForgeNpcHelper npcHelper;
+    private SkinHookHelper skinHelper;
 
     // 런타임 상태
     private boolean usingVault = false;
@@ -241,9 +267,21 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
     private final Map<UUID, Long> lavaBuffCooldowns = new HashMap<>();
     private final Map<UUID, Long> lastCombatMap = new HashMap<>();
 
+    // 신화 각인 내부 쿨타임 & 상태 맵
+    private final Map<UUID, Long> voidRendCooldowns = new HashMap<>();
+    private final Map<UUID, Long> bloodMoonCooldowns = new HashMap<>();
+    private final Map<UUID, Long> cataclysmCooldowns = new HashMap<>();
+    private final Map<UUID, Long> sandstormCooldowns = new HashMap<>();
+    private final Map<UUID, Long> omniscienceCooldowns = new HashMap<>();
+    private final Map<UUID, Long> skystriderCooldowns = new HashMap<>();
+    private final Map<UUID, Long> immortalInvulnUntil = new HashMap<>();
+    private final Map<UUID, Long> crimsonMarkExpiry = new HashMap<>();
+    private final Map<UUID, Integer> sprintSeconds = new HashMap<>();
+
     // 곡괭이 피버 (UUID 계정 공유 쿨타임)
     private final Map<UUID, Long> feverActiveUntil = new HashMap<>();
     private final Map<UUID, Integer> feverActiveLevel = new HashMap<>();
+    private final Map<UUID, Boolean> feverSupernovaMap = new HashMap<>();
     private final Map<UUID, Long> feverCooldownUntil = new HashMap<>();
 
     // 전투 3타 콤보 & 출혈/갑옷 파쇄 상태
@@ -270,6 +308,10 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
 
         forgeTicketKey = new NamespacedKey(this, "gacha_ticket");
         protectTicketKey = new NamespacedKey(this, "protect_ticket");
+        legendaryTicketKey = new NamespacedKey(this, "legendary_random_ticket");
+        mythicTicketKey = new NamespacedKey(this, "mythic_random_ticket");
+        skinDisabledKey = new NamespacedKey(this, "skin_disabled");
+        dungeonBossKey = new NamespacedKey("dungeonrpg", "boss_tier");
         forgeManagedKey = new NamespacedKey(this, "forge_managed");
         forgeUidKey = new NamespacedKey(this, "forge_uid");
         enhanceLevelKey = new NamespacedKey(this, "enhance_level");
@@ -279,6 +321,9 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
         artisanPityKey = new NamespacedKey(this, "artisan_pity");
         statCountKey = new NamespacedKey(this, "stat_count");
         statClaimedKey = new NamespacedKey(this, "stat_claimed");
+
+        npcHelper = new ForgeNpcHelper(npcTagKey, npcLabelOwnerKey);
+        skinHelper = new SkinHookHelper(skinDisabledKey);
 
         placedBlocksKey = new NamespacedKey(this, "placed_blocks");
 
@@ -337,9 +382,8 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
 
         initialized = true;
         String ecoLabel = usingVault ? ("Vault → " + VaultEconomyBridge.getProviderName()) : "자체 화폐(data.yml)";
-        getLogger().info("CustomForge v1.1.0 활성화 완료! 경제: " + ecoLabel
-                + " | 각인 138종 · 3슬롯 · 방지권 " + formatMoney(protectTicketPrice)
-                + " | 목장 교환소 타임존: " + ranchZone);
+        getLogger().info("CustomForge v1.2.0 활성화 완료! 경제: " + ecoLabel
+                + " | 각인 174종(신화 36종) · 영구 신화 도감 · 마네킹 NPC · 스킨 훅: " + (skinHelper.isSkinsEnabled() ? "ON" : "대기(OFF)"));
     }
 
     @Override
@@ -493,9 +537,19 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
         internalStartingBalance = Math.max(0L, cfg.getLong("currency.internal-starting-balance", 5_000L));
 
         allowUserCommand = cfg.getBoolean("npc.allow-user-command", false);
-        npcProfessionName = cfg.getString("npc.profession", "TOOLSMITH");
         npcDisplayName = cfg.getString("npc.display-name", "대장장이");
-        npcSubtitle = cfg.getString("npc.subtitle", "우클릭으로 강화 · 각인 · 목장 교환");
+        npcSubtitle = cfg.getString("npc.subtitle", "우클릭으로 강화 · 각인 · 신화 도감");
+        npcSkinName = cfg.getString("npc.skin-name", "");
+        npcSkinTexture = cfg.getString("npc.skin-texture", "");
+        npcSkinSignature = cfg.getString("npc.skin-signature", "");
+
+        if (skinHelper != null) {
+            skinHelper.configure(
+                    cfg.getBoolean("skins.enabled", false),
+                    cfg.getBoolean("skins.apply-to-armor", false),
+                    cfg.getString("skins.namespace", "customforge")
+            );
+        }
 
         blockEnchantTable = cfg.getBoolean("vanilla-block.block-enchanting-table", true);
         blockAnvilEnchant = cfg.getBoolean("vanilla-block.block-anvil-enchant", true);
@@ -513,6 +567,7 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
         chanceRare = clamp(cfg.getDouble("forge.chance-rare", 0.30), 0.0, 1.0);
         chanceEpic = clamp(cfg.getDouble("forge.chance-epic", 0.12), 0.0, 1.0);
         chanceLegendary = clamp(cfg.getDouble("forge.chance-legendary", 0.03), 0.0, 1.0);
+        chanceMythicSlot3 = clamp(cfg.getDouble("forge.chance-mythic-slot3", 0.0015), 0.0, 0.25);
 
         String tz = cfg.getString("ranch.timezone", "Asia/Seoul");
         try {
@@ -528,6 +583,9 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
         feverDur8 = Math.max(1, cfg.getInt("fever.duration-lv8", 10));
         feverDur9 = Math.max(1, cfg.getInt("fever.duration-lv9", 15));
         feverDur10 = Math.max(1, cfg.getInt("fever.duration-lv10", 20));
+        supernovaDurSec = Math.max(1, cfg.getInt("fever.supernova-duration-seconds", 10));
+        supernovaCooldownSec = Math.max(5, cfg.getInt("fever.supernova-cooldown-seconds", 50));
+        supernovaOreBonus = clamp(cfg.getDouble("fever.supernova-ore-bonus", 0.45), 0.0, 1.0);
     }
 
     private void loadLevelRules() {
@@ -635,6 +693,7 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
                 }
             }
         }
+        mythicCodex.loadFrom(dataConfig);
     }
 
     private void saveIfDirty() {
@@ -665,6 +724,7 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
             dataConfig.set(path + ".rabbit", e.getValue().rabbitUsed);
             dataConfig.set(path + ".premium", e.getValue().premiumUsed);
         }
+        mythicCodex.saveTo(dataConfig);
         try {
             dataConfig.save(dataFile);
             dataDirty = false;
@@ -712,21 +772,38 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
                 }
             }
 
-            // 곡괭이 피버 타이머 표시 및 종료 알림
+            // 곡괭이 피버 타이머 표시 및 종료 알림 (초신성 피버 / 일반 피버 통합)
             Long fEnd = feverActiveUntil.get(uuid);
             if (fEnd != null) {
+                boolean isSuper = Boolean.TRUE.equals(feverSupernovaMap.get(uuid));
                 if (now >= fEnd) {
                     feverActiveUntil.remove(uuid);
                     feverActiveLevel.remove(uuid);
+                    feverSupernovaMap.remove(uuid);
+                    int cdShow = isSuper ? supernovaCooldownSec : feverCooldownSec;
                     player.playSound(player.getLocation(), Sound.BLOCK_BEACON_DEACTIVATE, 0.7f, 1.0f);
-                    player.sendActionBar(plain("[피버 종료] 휴식 시간 " + feverCooldownSec + "초 시작!", NamedTextColor.GRAY));
+                    player.sendActionBar(plain("[" + (isSuper ? "초신성 피버" : "피버") + " 종료] 휴식 시간 " + cdShow + "초 시작!", NamedTextColor.GRAY));
                 } else {
                     long secLeft = Math.max(1L, (fEnd - now + 999L) / 1000L);
                     int flvl = feverActiveLevel.getOrDefault(uuid, 8);
-                    player.sendActionBar(plainBold("[3×3 피버 · " + feverSkillName(flvl) + "] 남은 시간 " + secLeft + "초!", NamedTextColor.GOLD));
-                    Particle p = flvl >= 10 ? Particle.END_ROD : (flvl == 9 ? Particle.WITCH : Particle.GLOW);
-                    player.getWorld().spawnParticle(p, player.getLocation().add(0, 1.0, 0), 5, 0.4, 0.5, 0.4, 0.02);
+                    String fname = isSuper ? "초신성 피버" : feverSkillName(flvl);
+                    player.sendActionBar(plainBold("[3×3 · " + fname + "] 남은 시간 " + secLeft + "초!",
+                            isSuper ? NamedTextColor.RED : NamedTextColor.GOLD));
+                    Particle p = isSuper ? Particle.FLAME : (flvl >= 10 ? Particle.END_ROD : (flvl == 9 ? Particle.WITCH : Particle.GLOW));
+                    player.getWorld().spawnParticle(p, player.getLocation().add(0, 1.0, 0), isSuper ? 9 : 5, 0.45, 0.5, 0.45, 0.03);
                 }
+            }
+
+            // 부츠 신화 [뇌전의 질주자]: 질주 2초 유지 시 질풍 버프 + 번개 자취
+            if (hasImprint(player.getInventory().getBoots(), Imprint.BOOT_MYTH_TEMPEST_RUNNER) && player.isSprinting()) {
+                int sec = sprintSeconds.getOrDefault(uuid, 0) + 1;
+                sprintSeconds.put(uuid, Math.min(10, sec));
+                if (sec >= 2) {
+                    player.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 45, 1, true, false, false));
+                    player.getWorld().spawnParticle(Particle.ELECTRIC_SPARK, player.getLocation().add(0, 0.2, 0), 6, 0.3, 0.1, 0.3, 0.04);
+                }
+            } else {
+                sprintSeconds.remove(uuid);
             }
         }
 
@@ -748,6 +825,8 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
 
         // 만료된 전투 맵 정리
         sunderExpiry.entrySet().removeIf(e -> now >= e.getValue());
+        crimsonMarkExpiry.entrySet().removeIf(e -> now >= e.getValue());
+        immortalInvulnUntil.entrySet().removeIf(e -> now >= e.getValue());
         lastRangedHit.entrySet().removeIf(e -> now >= e.getValue().expiresAt);
     }
 
@@ -763,14 +842,17 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
         }
         if (event.getHand() != EquipmentSlot.HAND) return;
 
-        // 곡괭이 피버 발동 (Shift + 우클릭)
+        // 곡괭이 피버 발동 & 삽 신화 [비전의 모래폭풍] (Shift + 우클릭)
         if ((event.getAction() == Action.RIGHT_CLICK_AIR || event.getAction() == Action.RIGHT_CLICK_BLOCK)
                 && event.getPlayer().isSneaking()) {
             ItemStack hand = event.getPlayer().getInventory().getItemInMainHand();
-            if (getEquipSub(hand) == EquipSub.PICKAXE && getEnhanceLevel(hand) >= 8) {
-                Block clicked = event.getClickedBlock();
-                if (clicked == null || !(clicked.getState() instanceof Container)) {
+            Block clicked = event.getClickedBlock();
+            if (clicked == null || !(clicked.getState() instanceof Container)) {
+                EquipSub hSub = getEquipSub(hand);
+                if (hSub == EquipSub.PICKAXE && (getEnhanceLevel(hand) >= 8 || hasImprint(hand, Imprint.PICK_MYTH_SUPERNOVA))) {
                     tryActivatePickaxeFever(event.getPlayer(), hand);
+                } else if (hSub == EquipSub.SHOVEL && hasImprint(hand, Imprint.SHOV_MYTH_ARCANE_SAND)) {
+                    tryActivateArcaneSandstorm(event.getPlayer());
                 }
             }
         }
@@ -810,20 +892,63 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
         }
 
         int lvl = getEnhanceLevel(pickaxe);
-        int durSec = (lvl >= 10) ? feverDur10 : (lvl == 9 ? feverDur9 : feverDur8);
+        boolean isSupernova = hasImprint(pickaxe, Imprint.PICK_MYTH_SUPERNOVA);
+        int durSec = isSupernova ? supernovaDurSec : ((lvl >= 10) ? feverDur10 : (lvl == 9 ? feverDur9 : feverDur8));
+        int cdSec = isSupernova ? supernovaCooldownSec : feverCooldownSec;
+
         feverActiveUntil.put(uuid, now + durSec * 1000L);
         feverActiveLevel.put(uuid, lvl);
-        feverCooldownUntil.put(uuid, now + (durSec + feverCooldownSec) * 1000L);
+        feverSupernovaMap.put(uuid, isSupernova);
+        feverCooldownUntil.put(uuid, now + (durSec + cdSec) * 1000L);
 
         int hasteTicks = durSec * 20;
         player.addPotionEffect(new PotionEffect(PotionEffectType.HASTE, hasteTicks, 1, true, false, true));
-        player.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, hasteTicks, lvl >= 10 ? 1 : 0, true, false, true));
+        player.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, hasteTicks, (isSupernova || lvl >= 10) ? 1 : 0, true, false, true));
 
-        Particle p = lvl >= 10 ? Particle.END_ROD : (lvl == 9 ? Particle.WITCH : Particle.GLOW);
-        player.getWorld().spawnParticle(p, player.getLocation().add(0, 1.0, 0), 30, 0.7, 0.7, 0.7, 0.08);
-        player.playSound(player.getLocation(), Sound.BLOCK_BEACON_ACTIVATE, 0.85f, lvl >= 10 ? 1.4f : 1.15f);
-        player.sendMessage(Component.text("[" + feverSkillName(lvl) + "!] ", lvl >= 10 ? NamedTextColor.GOLD : NamedTextColor.AQUA, TextDecoration.BOLD)
-                .append(plain(durSec + "초간 3×3 피버 채광 발동!" + (lvl >= 10 ? " (내구도 소모 0%!)" : ""), NamedTextColor.WHITE)));
+        Particle p = isSupernova ? Particle.FLAME : (lvl >= 10 ? Particle.END_ROD : (lvl == 9 ? Particle.WITCH : Particle.GLOW));
+        player.getWorld().spawnParticle(p, player.getLocation().add(0, 1.0, 0), isSupernova ? 45 : 30, 0.8, 0.7, 0.8, 0.08);
+        player.playSound(player.getLocation(), Sound.BLOCK_BEACON_ACTIVATE, 0.9f, isSupernova ? 1.55f : (lvl >= 10 ? 1.4f : 1.15f));
+        if (isSupernova) {
+            player.sendMessage(Component.text("[초신성 피버!] ", NamedTextColor.RED, TextDecoration.BOLD)
+                    .append(plain(durSec + "초간 고압축 3×3 피버 발동! (성급함II · 이속II · 자연 광석 +"
+                            + Math.round(supernovaOreBonus * 100) + "% · 쿨 " + cdSec + "초)", NamedTextColor.GOLD)));
+        } else {
+            player.sendMessage(Component.text("[" + feverSkillName(lvl) + "!] ", lvl >= 10 ? NamedTextColor.GOLD : NamedTextColor.AQUA, TextDecoration.BOLD)
+                    .append(plain(durSec + "초간 3×3 피버 채광 발동!" + (lvl >= 10 ? " (내구도 소모 0%!)" : ""), NamedTextColor.WHITE)));
+        }
+    }
+
+    private void tryActivateArcaneSandstorm(Player player) {
+        UUID uuid = player.getUniqueId();
+        long now = System.currentTimeMillis();
+        long cdEnd = sandstormCooldowns.getOrDefault(uuid, 0L);
+        if (now < cdEnd) {
+            long rem = Math.max(1L, (cdEnd - now + 999L) / 1000L);
+            player.sendActionBar(plain("[비전의 모래폭풍] 대기 " + rem + "초", NamedTextColor.GRAY));
+            return;
+        }
+        sandstormCooldowns.put(uuid, now + 12_000L);
+        Location origin = player.getEyeLocation();
+        Vector dir = origin.getDirection().normalize();
+        World w = player.getWorld();
+        for (int i = 1; i <= 5; i++) {
+            Location pt = origin.clone().add(dir.clone().multiply(i));
+            w.spawnParticle(Particle.CLOUD, pt, 8, 0.4, 0.4, 0.4, 0.05);
+        }
+        w.playSound(origin, Sound.ENTITY_BREEZE_SHOOT, 0.8f, 0.9f);
+        for (Entity e : player.getNearbyEntities(5.5, 3.0, 5.5)) {
+            if (!(e instanceof LivingEntity le) || le instanceof Player || isForgeNpc(le)) continue;
+            if (le instanceof Tameable t && t.isTamed()) continue;
+            Vector to = le.getLocation().toVector().subtract(player.getLocation().toVector());
+            if (to.lengthSquared() < 0.01) continue;
+            if (to.clone().normalize().dot(dir) > 0.35) {
+                le.damage(3.0, player);
+                le.addPotionEffect(new PotionEffect(PotionEffectType.BLINDNESS, 40, 0));
+                Vector push = dir.clone().multiply(0.85).setY(0.35);
+                if (Double.isFinite(push.getX())) le.setVelocity(push);
+            }
+        }
+        player.sendActionBar(plainBold("[비전의 모래폭풍!] 전방 적을 밀쳐냈습니다!", NamedTextColor.RED));
     }
 
     private String feverSkillName(int lvl) {
@@ -894,6 +1019,7 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
         int statCount = getIntPdc(base, statCountKey, 0);
         int statClaimed = getIntPdc(base, statClaimedKey, 0);
         String uid = getStringPdc(base, forgeUidKey);
+        boolean skinOff = skinHelper.isSkinDisabled(base);
 
         ItemMeta meta = upgraded.getItemMeta();
         if (meta != null) {
@@ -902,6 +1028,7 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
             pdc.set(artisanPityKey, PersistentDataType.INTEGER, artisan);
             pdc.set(statCountKey, PersistentDataType.INTEGER, statCount);
             pdc.set(statClaimedKey, PersistentDataType.INTEGER, statClaimed);
+            if (skinOff) pdc.set(skinDisabledKey, PersistentDataType.BYTE, (byte) 1);
             upgraded.setItemMeta(meta);
         }
         applyEnhancementsToItem(upgraded, lvl, i1, i2, i3);
@@ -1156,6 +1283,43 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
         return stack;
     }
 
+    private ItemStack createLegendaryRandomTicket(int amount) {
+        ItemStack stack = new ItemStack(Material.GOLD_INGOT, Math.max(1, amount));
+        ItemMeta meta = stack.getItemMeta();
+        if (meta != null) {
+            meta.displayName(plainBold("★ 전설 각인 랜덤권 ★", NamedTextColor.GOLD));
+            meta.lore(List.of(
+                    plain("대장장이 NPC의 [특수 랜덤권] 메뉴에서 사용하여", NamedTextColor.GRAY),
+                    plain("선택한 장비의 전설 등급 각인 1종을 즉시 추첨합니다!", NamedTextColor.YELLOW),
+                    Component.empty(),
+                    plain("※ 1~3번 해금 슬롯 적용 (기존 각인 유지 선택 가능)", NamedTextColor.DARK_GRAY)
+            ));
+            meta.setEnchantmentGlintOverride(true);
+            meta.getPersistentDataContainer().set(legendaryTicketKey, PersistentDataType.BYTE, (byte) 1);
+            stack.setItemMeta(meta);
+        }
+        return stack;
+    }
+
+    private ItemStack createMythicRandomTicket(int amount) {
+        ItemStack stack = new ItemStack(Material.NETHER_STAR, Math.max(1, amount));
+        ItemMeta meta = stack.getItemMeta();
+        if (meta != null) {
+            meta.displayName(plainBold("✦ 신화 각인 랜덤권 ✦", NamedTextColor.RED));
+            meta.lore(List.of(
+                    plain("대장장이 NPC의 [특수 랜덤권] 메뉴에서 사용하여", NamedTextColor.GRAY),
+                    plain("신화 등급 각인 1종을 영구 신화 도감에 해금합니다!", NamedTextColor.RED),
+                    plain("이미 보유한 신화 중복 시 [신화 파편 +1] 자동 지급!", NamedTextColor.GOLD),
+                    Component.empty(),
+                    plain("※ 장비 선택 시 해당 장비 신화 풀 우선 추첨 (3번 슬롯 전용)", NamedTextColor.DARK_GRAY)
+            ));
+            meta.setEnchantmentGlintOverride(true);
+            meta.getPersistentDataContainer().set(mythicTicketKey, PersistentDataType.BYTE, (byte) 1);
+            stack.setItemMeta(meta);
+        }
+        return stack;
+    }
+
     private boolean isTicket(ItemStack stack, NamespacedKey key) {
         if (stack == null || stack.getType().isAir() || !stack.hasItemMeta()) return false;
         Byte marker = stack.getItemMeta().getPersistentDataContainer().get(key, PersistentDataType.BYTE);
@@ -1244,8 +1408,18 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
     }
 
     private boolean hasImprint(ItemStack item, Imprint target) {
-        if (item == null || !item.hasItemMeta()) return false;
-        return getImprint(item, 1) == target || getImprint(item, 2) == target || getImprint(item, 3) == target;
+        if (item == null || target == null || !item.hasItemMeta()) return false;
+        int lvl = getEnhanceLevel(item);
+        if (getImprint(item, 1) == target && !target.isMythic()) return true;
+        if (lvl >= 4 && getImprint(item, 2) == target && !target.isMythic()) return true;
+        return lvl >= 7 && getImprint(item, 3) == target;
+    }
+
+    private Imprint getActiveImprint(ItemStack item, int slot) {
+        if (item == null || !isSlotUnlocked(item, slot)) return null;
+        Imprint imp = getImprint(item, slot);
+        if (imp != null && imp.isMythic() && slot != 3) return null;
+        return imp;
     }
 
     private int getIntPdc(ItemStack item, NamespacedKey key, int fallback) {
@@ -1281,11 +1455,14 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
 
     private boolean isImprintBlockedOnSlot(ItemStack item, int targetSlot, Imprint candidate) {
         if (candidate == null) return false;
+        // 신화 등급은 오직 3번 슬롯 전용! (장비당 최대 1개)
+        if (candidate.isMythic() && targetSlot != 3) return true;
         for (int s = 1; s <= 3; s++) {
             if (s == targetSlot) continue;
             Imprint other = getImprint(item, s);
             if (other == null) continue;
             if (other == candidate) return true;
+            if (candidate.isMythic() && other.isMythic()) return true;
             if (candidate.family != null && candidate.family.equals(other.family)) return true;
             if (isConflictingFamilies(candidate.family, other.family)) return true;
         }
@@ -1369,12 +1546,16 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
             }
         }
 
-        // 각인 인챈트 반영 (괭이 행운은 균형 보너스로 직접 처리 / 약탈은 가축 캡 위해 I 상한!)
-        for (Imprint imp : new Imprint[]{imp1, imp2, imp3}) {
+        // 각인 인챈트 반영 (해금된 활성 슬롯만 반영; 하락 시 데이터는 보존되나 효과는 일시 잠금!)
+        Imprint active1 = (imp1 != null && !imp1.isMythic()) ? imp1 : null;
+        Imprint active2 = (safeLvl >= 4 && imp2 != null && !imp2.isMythic()) ? imp2 : null;
+        Imprint active3 = (safeLvl >= 7) ? imp3 : null;
+        Imprint[] activeImprints = {active1, active2, active3};
+        for (Imprint imp : activeImprints) {
             applyImprintVanillaEnchant(meta, sub, imp);
         }
 
-        // PDC 저장
+        // PDC 저장 (데이터는 하락해도 100% 보존!)
         PersistentDataContainer pdc = meta.getPersistentDataContainer();
         pdc.set(forgeManagedKey, PersistentDataType.BYTE, (byte) 1);
         pdc.set(enhanceLevelKey, PersistentDataType.INTEGER, safeLvl);
@@ -1382,7 +1563,11 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
         setOrRemoveImprint(pdc, imprint2Key, imp2);
         setOrRemoveImprint(pdc, imprint3Key, imp3);
 
-        // MegaFish 연동 낚싯대 수치 (v1.1 초고분산 공식 기준)
+        // +7 ~ +10 4단계 자동 진화 item_model 스킨 훅 적용 (개별 ON/OFF 반영)
+        boolean skinDisabled = pdc.getOrDefault(skinDisabledKey, PersistentDataType.BYTE, (byte) 0) == (byte) 1;
+        skinHelper.applySkinToMeta(meta, sub, mat, safeLvl, skinDisabled);
+
+        // MegaFish 연동 낚싯대 수치 (전설↔신화 상충 계열 반영!)
         if (sub == EquipSub.ROD) {
             double bigBonus = switch (safeLvl) {
                 case 5 -> 0.005;
@@ -1397,7 +1582,7 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
             double legMult = 1.0;
             double twinChance = (safeLvl >= 10) ? 0.15 : 0.0;
 
-            for (Imprint imp : new Imprint[]{imp1, imp2, imp3}) {
+            for (Imprint imp : activeImprints) {
                 if (imp == null) continue;
                 switch (imp) {
                     case ROD_ANTI_JUNK -> rareBonus += 0.005;
@@ -1408,8 +1593,16 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
                         rareBonus += 0.008;
                     }
                     case ROD_LUCK_3 -> rareBonus += 0.010;
-                    case ROD_LEGEND_2X -> legMult = 2.0;
+                    case ROD_LEGEND_2X -> legMult = Math.max(legMult, 2.0);
                     case ROD_TWIN_HOOK -> twinChance += 0.04;
+                    case ROD_MYTH_POSEIDON -> {
+                        legMult = Math.max(legMult, 2.5);
+                        rareBonus += 0.015;
+                    }
+                    case ROD_MYTH_LEVIATHAN_NET -> {
+                        twinChance += 0.10;
+                        bigBonus += 0.015;
+                    }
                     default -> {
                     }
                 }
@@ -1417,7 +1610,7 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
             pdc.set(rodBigBonusKey, PersistentDataType.DOUBLE, bigBonus);
             pdc.set(rodRareBonusKey, PersistentDataType.DOUBLE, rareBonus);
             pdc.set(rodLegendaryMultKey, PersistentDataType.DOUBLE, legMult);
-            pdc.set(rodTwinChanceKey, PersistentDataType.DOUBLE, twinChance);
+            pdc.set(rodTwinChanceKey, PersistentDataType.DOUBLE, Math.min(0.45, twinChance));
         }
 
         meta.setEnchantmentGlintOverride(safeLvl > 0 || imp1 != null || imp2 != null || imp3 != null);
@@ -1454,6 +1647,11 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
         lore.add(formatImprintLine(2, imp2, safeLvl >= 4));
         lore.add(formatImprintLine(3, imp3, safeLvl >= 7));
 
+        if (safeLvl >= 7 && skinHelper.supportsSkin(sub)) {
+            lore.add(plain("◆ 외형 스킨: ", NamedTextColor.GRAY)
+                    .append(plain(skinHelper.describeSkinStage(safeLvl) + (skinDisabled ? " [OFF]" : " [ON]"),
+                            skinDisabled ? NamedTextColor.DARK_GRAY : NamedTextColor.AQUA)));
+        }
         if (safeLvl >= 1 || imp1 != null || imp2 != null || imp3 != null) {
             lore.add(Component.empty());
             lore.add(plain("◆ 사망 보존 (강화·각인 보호)", NamedTextColor.GREEN));
@@ -1497,13 +1695,18 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
             case HELM_RESP_3 -> meta.addEnchant(Enchantment.RESPIRATION, 3, true);
             case HELM_AQUA -> meta.addEnchant(Enchantment.AQUA_AFFINITY, 1, true);
             case LEG_SWIFT_SNEAK -> meta.addEnchant(Enchantment.SWIFT_SNEAK, 2, true);
-            case LEG_SWIFT_SNEAK_3 -> meta.addEnchant(Enchantment.SWIFT_SNEAK, 3, true);
+            case LEG_SWIFT_SNEAK_3, LEG_MYTH_ZEPHYR -> meta.addEnchant(Enchantment.SWIFT_SNEAK, 3, true);
             case BOOT_SOUL_SPEED -> meta.addEnchant(Enchantment.SOUL_SPEED, 1, true);
             case BOOT_FEATHER_1 -> meta.addEnchant(Enchantment.FEATHER_FALLING, 1, true);
             case BOOT_FEATHER_2 -> meta.addEnchant(Enchantment.FEATHER_FALLING, 2, true);
             case BOOT_FEATHER_3 -> meta.addEnchant(Enchantment.FEATHER_FALLING, 3, true);
             case BOOT_FEATHER_4 -> meta.addEnchant(Enchantment.FEATHER_FALLING, 4, true);
             case BOOT_DEPTH_1 -> meta.addEnchant(Enchantment.DEPTH_STRIDER, 2, true);
+            case BOOT_MYTH_GLACIER_LORD -> meta.addEnchant(Enchantment.DEPTH_STRIDER, 3, true);
+            case HELM_MYTH_SOVEREIGN -> {
+                meta.addEnchant(Enchantment.RESPIRATION, 3, true);
+                meta.addEnchant(Enchantment.AQUA_AFFINITY, 1, true);
+            }
             case ROD_LUCK_1 -> meta.addEnchant(Enchantment.LUCK_OF_THE_SEA, 1, true);
             case ROD_LUCK_2 -> meta.addEnchant(Enchantment.LUCK_OF_THE_SEA, 2, true);
             case ROD_LUCK_3 -> meta.addEnchant(Enchantment.LUCK_OF_THE_SEA, 3, true);
@@ -1515,11 +1718,17 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
     private Component formatImprintLine(int slot, Imprint imp, boolean unlocked) {
         if (!unlocked) {
             int req = (slot == 2) ? 4 : 7;
+            if (imp != null) {
+                return plain("각인 " + slot + ": ", NamedTextColor.GRAY)
+                        .append(plain("[비활성 · +" + req + " 복구 시 재활성] ", NamedTextColor.DARK_RED))
+                        .append(plain("[" + imp.rarity.label + "] " + imp.label, NamedTextColor.DARK_GRAY));
+            }
             return plain("각인 " + slot + ": ", NamedTextColor.GRAY)
-                    .append(plain("잠김 (+" + req + " 강화 시 자동 해금)", NamedTextColor.DARK_GRAY));
+                    .append(plain("잠김 (+" + req + " 강화 시 자동 해금" + (slot == 3 ? " · 신화 전용" : "") + ")", NamedTextColor.DARK_GRAY));
         }
         if (imp == null) {
-            return plain("각인 " + slot + ": ", NamedTextColor.GRAY).append(plain("비어 있음", NamedTextColor.DARK_GRAY));
+            return plain("각인 " + slot + ": ", NamedTextColor.GRAY)
+                    .append(plain("비어 있음" + (slot == 3 ? " (신화 장착 가능)" : ""), NamedTextColor.DARK_GRAY));
         }
         return plain("각인 " + slot + ": ", NamedTextColor.GRAY)
                 .append(plainBold("[" + imp.rarity.label + "] " + imp.label, imp.rarity.color))
@@ -1688,7 +1897,9 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
                 }
             } else if (sub == EquipSub.AXE && isLogBlock(originType)) {
                 if (level >= 6) {
-                    int limit = (level >= 10 ? 32 : 16) + (hasImprint(tool, Imprint.AXE_GIANT) ? 12 : 0);
+                    int limit = (level >= 10 ? 32 : 16)
+                            + (hasImprint(tool, Imprint.AXE_GIANT) ? 12 : 0)
+                            + (hasImprint(tool, Imprint.AXE_MYTH_WORLD_TREE) ? 24 : 0);
                     targets.addAll(collectConnectedLogs(origin, limit));
                 }
                 if (hasImprint(tool, Imprint.AXE_LEAVES)) {
@@ -1779,6 +1990,20 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
                     && rng.nextDouble() < 0.0015) {
                 dropBonusTreasure(player, block, rng, 0.03);
             }
+            // 곡괭이 신화 [파쇄의 여진] & [태초의 성핵]
+            if (isOreBlock(m) && hasImprint(tool, Imprint.PICK_MYTH_AFTERSHOCK) && rng.nextDouble() < 0.20) {
+                triggerAftershockWave(player, block.getLocation().add(0.5, 0.5, 0.5));
+                player.addPotionEffect(new PotionEffect(PotionEffectType.HASTE, 60, 1, true, false, true));
+            }
+            if (!wasPlaced && isOreBlock(m) && hasImprint(tool, Imprint.PICK_MYTH_GAIA_CORE)) {
+                int nearby = countNearbyOres(block, 6);
+                if (nearby > 0) {
+                    player.sendActionBar(plainBold("[태초의 성핵] 6칸 광맥 공명 · 희귀 광석 " + nearby + "개!", NamedTextColor.RED));
+                }
+                if (rng.nextDouble() < 0.004) {
+                    dropBonusTreasure(player, block, rng, 0.08);
+                }
+            }
         } else if (sub == EquipSub.AXE) {
             if (hasImprint(tool, Imprint.AXE_EXP) && isLogBlock(m) && rng.nextDouble() < 0.40) {
                 event.setExpToDrop(event.getExpToDrop() + 2);
@@ -1789,6 +2014,9 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
             if (hasImprint(tool, Imprint.AXE_MOMENTUM) && isLogBlock(m)) {
                 player.addPotionEffect(new PotionEffect(PotionEffectType.HASTE, 80, 0, true, false, true));
                 player.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 80, 0, true, false, true));
+            }
+            if (hasImprint(tool, Imprint.AXE_MYTH_WORLD_TREE) && isLogBlock(m)) {
+                player.addPotionEffect(new PotionEffect(PotionEffectType.HASTE, 80, 1, true, false, true));
             }
             if (isLogBlock(m) && hasImprint(tool, Imprint.AXE_REPLANT)) {
                 scheduleSaplingReplant(player, block, m);
@@ -1816,9 +2044,20 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
                 player.addPotionEffect(new PotionEffect(PotionEffectType.HASTE, 80, 0, true, false, true));
                 player.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 80, 0, true, false, true));
             }
+            if (hasImprint(tool, Imprint.SHOV_MYTH_TERRAFORMER) && isShovelTarget(m)) {
+                player.addPotionEffect(new PotionEffect(PotionEffectType.HASTE, 80, 1, true, false, true));
+                player.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 80, 0, true, false, true));
+            }
             if (!wasPlaced && isShovelTarget(m)) incrementGrowthStat(player, tool);
             if (!wasPlaced && hasImprint(tool, Imprint.SHOV_RELIC) && isShovelTarget(m) && rng.nextDouble() < 0.0025) {
                 dropBonusTreasure(player, block, rng, 0.04);
+            }
+            if (!wasPlaced && hasImprint(tool, Imprint.SHOV_MYTH_ANCIENT_STRATA) && isShovelTarget(m) && rng.nextDouble() < 0.005) {
+                double r = rng.nextDouble();
+                if (r < 0.08) giveOrDrop(player, block, createForgeTicket(1), hasMagnet);
+                else if (r < 0.25) giveOrDrop(player, block, new ItemStack(Material.DIAMOND, 1), hasMagnet);
+                else giveOrDrop(player, block, new ItemStack(Material.GOLD_INGOT, rng.nextInt(1, 3)), hasMagnet);
+                player.sendActionBar(plainBold("[고대 문명의 유산!] 희귀 유물 발굴!", NamedTextColor.RED));
             }
         } else if (sub == EquipSub.HOE) {
             if (matureCrop) {
@@ -1828,11 +2067,16 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
                 if (hasImprint(tool, Imprint.HOE_SATING) && rng.nextDouble() < 0.10) {
                     feedPlayer(player, 1, 1.0f);
                 }
-                if (hasImprint(tool, Imprint.HOE_SPEED)) {
+                if (hasImprint(tool, Imprint.HOE_MYTH_REAPER)) {
+                    player.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 60, 1, true, false, true));
+                } else if (hasImprint(tool, Imprint.HOE_SPEED)) {
                     player.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 60, 0, true, false, true));
                 }
                 if (hasImprint(tool, Imprint.HOE_SPRING)) {
-                    boostNearbyCrop(block, rng);
+                    boostNearbyCrop(block, rng, 3, 1);
+                }
+                if (hasImprint(tool, Imprint.HOE_MYTH_EDEN_BLESSING)) {
+                    boostNearbyCrop(block, rng, 5, 3);
                 }
                 if (hasImprint(tool, Imprint.HOE_GOLDEN_EAR) && rng.nextDouble() < 0.005) {
                     double r = rng.nextDouble();
@@ -1840,6 +2084,13 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
                     else if (r < 0.55) giveOrDrop(player, block, new ItemStack(Material.GOLDEN_CARROT), hasMagnet);
                     else giveOrDrop(player, block, new ItemStack(Material.BAKED_POTATO), hasMagnet);
                     player.sendActionBar(plainBold("[황금 이삭!] 깜짝 득템!", NamedTextColor.GOLD));
+                }
+                if (hasImprint(tool, Imprint.HOE_MYTH_GOLDEN_HARVEST) && rng.nextDouble() < 0.01) {
+                    double r = rng.nextDouble();
+                    if (r < 0.10) giveOrDrop(player, block, createForgeTicket(1), hasMagnet);
+                    else if (r < 0.35) giveOrDrop(player, block, new ItemStack(Material.GOLDEN_APPLE), hasMagnet);
+                    else giveOrDrop(player, block, new ItemStack(Material.GOLDEN_CARROT, 2), hasMagnet);
+                    player.sendActionBar(plainBold("[황금 신전의 풍요!] 신화 수확 보상!", NamedTextColor.RED));
                 }
                 incrementGrowthStat(player, tool);
             }
@@ -1901,17 +2152,30 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
             }
         }
 
-        // 균형 보너스 (괭이 행운 10/20/30% + 빨간색 캡 4종!)
+        // 균형 보너스 (초신성 피버 +45% 자연 광석 + 괭이 행운 10/20/30% + 빨간색 캡 4종!)
         if (!wasPlaced) {
-            if (sub == EquipSub.PICKAXE && isOreBlock(m) && hasImprint(tool, Imprint.PICK_DOUBLE_ORE)) {
-                double cap = (m == Material.ANCIENT_DEBRIS) ? 0.02 : 0.05;
-                if (rng.nextDouble() < cap) {
-                    doubleStackList(processed);
-                    player.sendActionBar(plainBold("[황금 곡괭이!] 광석 2배!", NamedTextColor.GOLD));
+            if (sub == EquipSub.PICKAXE && isOreBlock(m)) {
+                if (isFever && Boolean.TRUE.equals(feverSupernovaMap.get(player.getUniqueId()))
+                        && rng.nextDouble() < supernovaOreBonus) {
+                    for (ItemStack s : processed) {
+                        s.setAmount(Math.min(s.getMaxStackSize(), s.getAmount() + 1));
+                    }
                 }
-            } else if (sub == EquipSub.AXE && isLogBlock(m) && hasImprint(tool, Imprint.AXE_DOUBLE_LOG) && rng.nextDouble() < 0.10) {
-                doubleStackList(processed);
-                player.sendActionBar(plainBold("[황금 도끼!] 원목 2배!", NamedTextColor.GOLD));
+                if (hasImprint(tool, Imprint.PICK_DOUBLE_ORE)) {
+                    double cap = (m == Material.ANCIENT_DEBRIS) ? 0.02 : 0.05;
+                    if (rng.nextDouble() < cap) {
+                        doubleStackList(processed);
+                        player.sendActionBar(plainBold("[황금 곡괭이!] 광석 2배!", NamedTextColor.GOLD));
+                    }
+                }
+            } else if (sub == EquipSub.AXE && isLogBlock(m)) {
+                double logDoubleChance = hasImprint(tool, Imprint.AXE_MYTH_WORLD_TREE) ? 0.15
+                        : (hasImprint(tool, Imprint.AXE_DOUBLE_LOG) ? 0.10 : 0.0);
+                if (logDoubleChance > 0.0 && rng.nextDouble() < logDoubleChance) {
+                    doubleStackList(processed);
+                    player.sendActionBar(plainBold(hasImprint(tool, Imprint.AXE_MYTH_WORLD_TREE)
+                            ? "[세계수의 심판!] 원목 2배!" : "[황금 도끼!] 원목 2배!", NamedTextColor.GOLD));
+                }
             } else if (sub == EquipSub.SHOVEL && isShovelTarget(m) && hasImprint(tool, Imprint.SHOV_DOUBLE) && rng.nextDouble() < 0.10) {
                 doubleStackList(processed);
                 player.sendActionBar(plainBold("[황금 삽!] 굴착 2배!", NamedTextColor.GOLD));
@@ -1942,13 +2206,15 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
 
         // 자동 재파종 스케줄 (BlockBreakEvent 완료 1틱 뒤 실행해야 덮어쓰기 안 됨!)
         if (replanted) {
-            boolean fertile = hasImprint(tool, Imprint.HOE_FERTILE) && rng.nextDouble() < 0.15;
+            boolean eden = hasImprint(tool, Imprint.HOE_MYTH_EDEN_BLESSING) && rng.nextDouble() < 0.35;
+            boolean fertile = !eden && hasImprint(tool, Imprint.HOE_FERTILE) && rng.nextDouble() < 0.15;
             Bukkit.getScheduler().runTask(this, () -> {
                 if (!block.getType().isAir()) return;
                 block.setType(m, false);
                 BlockData nd = block.getBlockData();
                 if (nd instanceof Ageable age) {
-                    int startAge = fertile ? Math.min(age.getMaximumAge() - 1, rng.nextInt(1, 3)) : 0;
+                    int startAge = eden ? Math.min(age.getMaximumAge() - 1, 2)
+                            : (fertile ? Math.min(age.getMaximumAge() - 1, rng.nextInt(1, 3)) : 0);
                     age.setAge(Math.max(0, startAge));
                 }
                 if (nd instanceof Directional dir && savedData instanceof Directional oldDir) {
@@ -2006,17 +2272,30 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
         }
     }
 
-    private void boostNearbyCrop(Block origin, ThreadLocalRandom rng) {
-        for (int dx = -3; dx <= 3; dx++) {
-            for (int dz = -3; dz <= 3; dz++) {
+    private void boostNearbyCrop(Block origin, ThreadLocalRandom rng, int radius, int maxBoosts) {
+        int boosted = 0;
+        for (int dx = -radius; dx <= radius && boosted < maxBoosts; dx++) {
+            for (int dz = -radius; dz <= radius && boosted < maxBoosts; dz++) {
                 if (dx == 0 && dz == 0) continue;
                 Block nb = origin.getRelative(dx, 0, dz);
-                if (nb.getBlockData() instanceof Ageable age && age.getAge() < age.getMaximumAge() && rng.nextDouble() < 0.12) {
+                if (nb.getBlockData() instanceof Ageable age && age.getAge() < age.getMaximumAge() && rng.nextDouble() < 0.16) {
                     age.setAge(Math.min(age.getMaximumAge(), age.getAge() + 1));
                     nb.setBlockData(age, false);
                     nb.getWorld().spawnParticle(Particle.HAPPY_VILLAGER, nb.getLocation().add(0.5, 0.3, 0.5), 3, 0.2, 0.2, 0.2, 0.01);
-                    return;
+                    boosted++;
                 }
+            }
+        }
+    }
+
+    private void triggerAftershockWave(Player player, Location center) {
+        World w = center.getWorld();
+        if (w == null) return;
+        w.spawnParticle(Particle.CRIT, center, 16, 1.2, 0.4, 1.2, 0.08);
+        w.playSound(center, Sound.ENTITY_IRON_GOLEM_ATTACK, 0.55f, 0.8f);
+        for (Entity e : w.getNearbyEntities(center, 3.0, 2.0, 3.0)) {
+            if (e instanceof Monster mob && !isForgeNpc(mob)) {
+                mob.damage(3.0, player);
             }
         }
     }
@@ -2192,6 +2471,10 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
     @EventHandler(ignoreCancelled = true)
     public void onItemDamage(PlayerItemDamageEvent event) {
         ItemStack it = event.getItem();
+        if (hasImprint(it, Imprint.SHOV_MYTH_TERRAFORMER) && ThreadLocalRandom.current().nextDouble() < 0.50) {
+            event.setCancelled(true);
+            return;
+        }
         if (hasToughImprint(it) && ThreadLocalRandom.current().nextDouble() < 0.25) {
             event.setCancelled(true);
             return;
@@ -2258,9 +2541,9 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
         Entity proj = event.getProjectile();
         PersistentDataContainer pdc = proj.getPersistentDataContainer();
         pdc.set(arrowLevelKey, PersistentDataType.INTEGER, getEnhanceLevel(bow));
-        Imprint i1 = getImprint(bow, 1);
-        Imprint i2 = getImprint(bow, 2);
-        Imprint i3 = getImprint(bow, 3);
+        Imprint i1 = getActiveImprint(bow, 1);
+        Imprint i2 = getActiveImprint(bow, 2);
+        Imprint i3 = getActiveImprint(bow, 3);
         if (i1 != null) pdc.set(arrowImp1Key, PersistentDataType.STRING, i1.name());
         if (i2 != null) pdc.set(arrowImp2Key, PersistentDataType.STRING, i2.name());
         if (i3 != null) pdc.set(arrowImp3Key, PersistentDataType.STRING, i3.name());
@@ -2274,9 +2557,12 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
         pdc.set(arrowLootingTierKey, PersistentDataType.INTEGER, lTier);
         pdc.set(arrowDoubleLootKey, PersistentDataType.BYTE, (byte) (hasImprint(bow, Imprint.RNG_DOUBLE_LOOT) ? 1 : 0));
 
-        if (hasImprint(bow, Imprint.RNG_MARKSMAN)) {
+        if (hasImprint(bow, Imprint.RNG_MARKSMAN) || hasImprint(bow, Imprint.RNG_MYTH_STAR_PIERCER)) {
             pdc.set(arrowMarksmanKey, PersistentDataType.BYTE, (byte) 1);
             proj.setGravity(false);
+            if (hasImprint(bow, Imprint.RNG_MYTH_STAR_PIERCER)) {
+                proj.setVelocity(proj.getVelocity().multiply(1.2));
+            }
             Bukkit.getScheduler().runTaskLater(this, () -> {
                 if (proj.isValid()) proj.remove();
             }, 80L);
@@ -2288,31 +2574,62 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
         if (!(event.getEntity() instanceof LivingEntity victim)) return;
         long now = System.currentTimeMillis();
 
-        // 피격자 방어구 효과 (회피, 철벽)
+        // 피격자 방어구 효과 (불멸의 성채 무적, 회피, 철벽, 치천사의 성갑, 아틀라스의 결계)
         if (victim instanceof Player defender) {
+            Long invuln = immortalInvulnUntil.get(defender.getUniqueId());
+            if (invuln != null && now < invuln) {
+                event.setCancelled(true);
+                return;
+            }
             lastCombatMap.put(defender.getUniqueId(), now);
             double evade = 0.0;
             double meleeRed = 0.0;
+            boolean hasPhantomStep = false;
+            boolean hasSeraphAegis = false;
+            boolean hasAtlasWard = false;
             for (ItemStack armor : defender.getInventory().getArmorContents()) {
                 if (hasImprint(armor, Imprint.CHEST_EVASION)) evade += 0.08;
                 if (hasImprint(armor, Imprint.LEG_DASH)) evade += 0.06;
+                if (hasImprint(armor, Imprint.LEG_MYTH_PHANTOM_STEP)) {
+                    evade += 0.10;
+                    hasPhantomStep = true;
+                }
                 if (hasImprint(armor, Imprint.CHEST_STURDY)) meleeRed += 0.05;
+                if (hasImprint(armor, Imprint.CHEST_MYTH_SERAPH_AEGIS)) hasSeraphAegis = true;
+                if (hasImprint(armor, Imprint.LEG_MYTH_ATLAS_WARD)) hasAtlasWard = true;
             }
-            if (evade > 0.0 && ThreadLocalRandom.current().nextDouble() < Math.min(0.12, evade)) {
+            double evadeCap = hasPhantomStep ? 0.20 : 0.12;
+            if (evade > 0.0 && ThreadLocalRandom.current().nextDouble() < Math.min(evadeCap, evade)) {
                 event.setCancelled(true);
                 defender.playSound(defender.getLocation(), Sound.ENTITY_PLAYER_ATTACK_SWEEP, 0.45f, 1.8f);
+                if (hasPhantomStep) {
+                    defender.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 40, 1, true, false, true));
+                }
                 defender.sendActionBar(plain("[회피!] 공격을 가볍게 피했습니다!", NamedTextColor.AQUA));
                 return;
             }
             if (meleeRed > 0.0 && event.getDamager() instanceof LivingEntity) {
                 event.setDamage(event.getDamage() * (1.0 - meleeRed));
             }
+            if (hasSeraphAegis) {
+                event.setDamage(event.getDamage() * 0.92);
+                if (ThreadLocalRandom.current().nextDouble() < 0.12) {
+                    defender.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 60, 1, true, false, true));
+                }
+            }
+            if (hasAtlasWard && event.getDamager() instanceof Projectile) {
+                event.setDamage(event.getDamage() * 0.80);
+            }
         }
 
-        // 갑옷 파쇄 취약 적용
+        // 갑옷 파쇄 / 천벌의 낙인 취약 적용
         Long sund = sunderExpiry.get(victim.getUniqueId());
         if (sund != null && now < sund) {
             event.setDamage(event.getDamage() * 1.08);
+        }
+        Long mark = crimsonMarkExpiry.get(victim.getUniqueId());
+        if (mark != null && now < mark) {
+            event.setDamage(event.getDamage() * 1.15);
         }
 
         Player attacker = null;
@@ -2326,11 +2643,13 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
             attacker = p;
             heldWeapon = p.getInventory().getItemInMainHand();
             EquipSub sub = getEquipSub(heldWeapon);
-            if (isForgedItem(heldWeapon) && (sub == EquipSub.MELEE || sub == EquipSub.AXE || sub == EquipSub.ROD)) {
-                level = (sub == EquipSub.MELEE) ? getEnhanceLevel(heldWeapon) : 0;
-                imps[0] = getImprint(heldWeapon, 1);
-                imps[1] = getImprint(heldWeapon, 2);
-                imps[2] = getImprint(heldWeapon, 3);
+            if (isForgedItem(heldWeapon) && (sub == EquipSub.MELEE || sub == EquipSub.AXE
+                    || sub == EquipSub.PICKAXE || sub == EquipSub.HOE || sub == EquipSub.ROD)) {
+                // 도끼도 광전사 전투 축으로 무기 강화 효과(+6~+10 치명·흡혈·3타) 적용!
+                level = (sub == EquipSub.MELEE || sub == EquipSub.AXE) ? getEnhanceLevel(heldWeapon) : 0;
+                imps[0] = getActiveImprint(heldWeapon, 1);
+                imps[1] = getActiveImprint(heldWeapon, 2);
+                imps[2] = getActiveImprint(heldWeapon, 3);
             }
         } else if (event.getDamager() instanceof Projectile proj && proj.getShooter() instanceof Player p) {
             attacker = p;
@@ -2407,9 +2726,90 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
             if (containsImprint(imps, Imprint.RNG_OPTICS) && shootDist >= 15.0) {
                 damage *= 1.0 + Math.min(0.30, (shootDist - 15.0) * 0.015);
             }
+            // 활 신화 4종
+            if (containsImprint(imps, Imprint.RNG_MYTH_STAR_PIERCER) && shootDist >= 18.0) {
+                damage *= 1.25;
+            }
+            if (containsImprint(imps, Imprint.RNG_MYTH_CRIMSON_MARK)) {
+                crimsonMarkExpiry.put(victim.getUniqueId(), now + 6_000L);
+                victim.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING, 120, 0));
+            }
+            if (containsImprint(imps, Imprint.RNG_MYTH_STORM_SEAL) && rng.nextDouble() < 0.25) {
+                attacker.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 40, 1, true, false, true));
+                victim.getWorld().strikeLightningEffect(victim.getLocation());
+                int chain = 0;
+                for (Entity near : victim.getNearbyEntities(4.5, 2.5, 4.5)) {
+                    if (chain >= 2) break;
+                    if (near instanceof Monster mob && !mob.equals(victim) && !isForgeNpc(mob)) {
+                        mob.damage(3.0, attacker);
+                        mob.getWorld().strikeLightningEffect(mob.getLocation());
+                        chain++;
+                    }
+                }
+                attacker.sendActionBar(plainBold("[폭풍 사수의 인장!] 연쇄 낙뢰 발동!", NamedTextColor.RED));
+            }
+            if (containsImprint(imps, Imprint.RNG_MYTH_ABSOLUTE_ZERO) && rng.nextDouble() < 0.20) {
+                Location vloc = victim.getLocation();
+                vloc.getWorld().spawnParticle(Particle.SNOWFLAKE, vloc.clone().add(0, 0.8, 0), 28, 1.5, 0.5, 1.5, 0.03);
+                for (Entity near : victim.getNearbyEntities(3.0, 2.0, 3.0)) {
+                    if (near instanceof Monster mob && !isForgeNpc(mob)) {
+                        mob.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 60, 2));
+                        mob.damage(2.0, attacker);
+                    }
+                }
+                victim.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 60, 2));
+                attacker.sendActionBar(plainBold("[절대영도의 시위!] 서리 장판 발동!", NamedTextColor.AQUA));
+            }
+        }
+
+        // 근접/도구 신화 전투 효과
+        if (containsImprint(imps, Imprint.MELEE_MYTH_SERAPHIM)
+                && (isUndead(victim.getType()) || isRealmMob(victim.getType()))) {
+            damage *= 1.15;
+        }
+        if (containsImprint(imps, Imprint.MELEE_MYTH_VOID_REND)
+                && now >= voidRendCooldowns.getOrDefault(attacker.getUniqueId(), 0L)
+                && rng.nextDouble() < 0.15) {
+            voidRendCooldowns.put(attacker.getUniqueId(), now + 3_000L);
+            damage += 4.0;
+            victim.getWorld().spawnParticle(Particle.PORTAL, victim.getLocation().add(0, 1.0, 0), 16, 0.4, 0.4, 0.4, 0.1);
+            attacker.sendActionBar(plainBold("[심연의 단절!] 방어 무시 고정 피해!", NamedTextColor.LIGHT_PURPLE));
+        }
+        if (containsImprint(imps, Imprint.AXE_MYTH_BERSERKER)) {
+            AttributeInstance maxHpA = attacker.getAttribute(Attribute.MAX_HEALTH);
+            double maxHp = (maxHpA != null) ? maxHpA.getValue() : 20.0;
+            double missingRatio = clamp((maxHp - attacker.getHealth()) / Math.max(1.0, maxHp), 0.0, 1.0);
+            damage *= (1.0 + missingRatio * 0.30);
+            if (attacker.getHealth() <= maxHp * 0.35) {
+                attacker.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, 60, 0, true, false, true));
+            }
+        }
+        if (containsImprint(imps, Imprint.AXE_MYTH_CATACLYSM)
+                && !attacker.isOnGround() && attacker.getFallDistance() > 0.2f
+                && now >= cataclysmCooldowns.getOrDefault(attacker.getUniqueId(), 0L)) {
+            cataclysmCooldowns.put(attacker.getUniqueId(), now + 6_000L);
+            Location vloc = victim.getLocation();
+            vloc.getWorld().spawnParticle(Particle.EXPLOSION, vloc.clone().add(0, 0.5, 0), 2, 0.4, 0.2, 0.4, 0.01);
+            vloc.getWorld().playSound(vloc, Sound.ENTITY_IRON_GOLEM_ATTACK, 0.8f, 0.65f);
+            for (Entity near : victim.getNearbyEntities(3.5, 2.0, 3.5)) {
+                if (near instanceof Monster mob && !mob.equals(victim) && !isForgeNpc(mob)) {
+                    mob.damage(4.5, attacker);
+                    mob.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 40, 1));
+                }
+            }
+            damage += 4.5;
+            attacker.sendActionBar(plainBold("[대격변의 도끼!] 지면 파쇄!", NamedTextColor.RED));
+        }
+        if (containsImprint(imps, Imprint.PICK_MYTH_AFTERSHOCK) && rng.nextDouble() < 0.20) {
+            triggerAftershockWave(attacker, victim.getLocation().add(0, 0.5, 0));
+        }
+        if (containsImprint(imps, Imprint.HOE_MYTH_REAPER)) {
+            victim.addPotionEffect(new PotionEffect(PotionEffectType.WITHER, 60, 0));
+            bleedMap.put(victim.getUniqueId(), new BleedState(3));
         }
 
         // 무기 강화 효과 (+6부터 치명타 확률·피해 상승, 흡혈 소량, +8~+10 3타 스킬)
+        boolean triggeredCrit = false;
         if (level >= 6) {
             double critChance = switch (level) {
                 case 6 -> 0.12;
@@ -2425,9 +2825,21 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
                 case 9 -> 1.30;
                 default -> 1.35;
             };
+            if (hasImprint(attacker.getInventory().getHelmet(), Imprint.HELM_MYTH_OMNISCIENCE)) {
+                critMult += 0.10;
+            }
             if (rng.nextDouble() < critChance) {
+                triggeredCrit = true;
                 damage *= critMult;
                 victim.getWorld().spawnParticle(Particle.CRIT, victim.getLocation().add(0, 1.0, 0), 8, 0.3, 0.3, 0.3, 0.1);
+            }
+        }
+        if (triggeredCrit && containsImprint(imps, Imprint.MELEE_MYTH_SERAPHIM)) {
+            victim.getWorld().spawnParticle(Particle.END_ROD, victim.getLocation().add(0, 1.0, 0), 16, 1.0, 0.5, 1.0, 0.04);
+            for (Entity near : victim.getNearbyEntities(3.0, 2.0, 3.0)) {
+                if (near instanceof Monster mob && !mob.equals(victim) && !isForgeNpc(mob)) {
+                    mob.damage(3.5, attacker);
+                }
             }
         }
         if (level >= 8) {
@@ -2437,12 +2849,40 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
             cs.count += 1;
             if (cs.count >= 3) {
                 cs.count = 0;
-                damage += triggerThreeHitSkill(attacker, victim, level);
+                double skillBonus = triggerThreeHitSkill(attacker, victim, level);
+                if (containsImprint(imps, Imprint.MELEE_MYTH_GALE)) {
+                    skillBonus *= 1.25;
+                    attacker.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 60, 1, true, false, true));
+                    attacker.sendActionBar(plainBold("[질풍검의 극의!] 강화 3타 스킬 발동!", NamedTextColor.RED));
+                }
+                damage += skillBonus;
             }
         }
+
+        // [처형인의 심판]: HP 18% 이하 일반 몹 즉결 처형 (보스·중간보스·플레이어 완전 면역!)
+        if (containsImprint(imps, Imprint.MELEE_MYTH_EXECUTION)
+                && !(victim instanceof Player)
+                && !isBossOrMiniBoss(victim)) {
+            AttributeInstance vMax = victim.getAttribute(Attribute.MAX_HEALTH);
+            double vMaxHp = (vMax != null) ? vMax.getValue() : 20.0;
+            if ((victim.getHealth() - damage) <= vMaxHp * 0.18 && victim.getHealth() > 0) {
+                damage = Math.max(damage, victim.getHealth() + 100.0);
+                victim.getWorld().spawnParticle(Particle.SOUL_FIRE_FLAME, victim.getLocation().add(0, 1.0, 0), 20, 0.4, 0.6, 0.4, 0.05);
+                attacker.sendActionBar(plainBold("[처형인의 심판!] 즉결 처형!", NamedTextColor.RED));
+            }
+        }
+
         event.setDamage(damage);
 
-        if (level >= 6) {
+        // 도끼 신화 [혈월의 포식자]: +10강 흡혈 중복 방지를 위해 흡혈 대신 피의 보호막(흡수 +4 HP, 6초, 쿨 8초) 부여!
+        if (containsImprint(imps, Imprint.AXE_MYTH_BLOOD_MOON)) {
+            if (now >= bloodMoonCooldowns.getOrDefault(attacker.getUniqueId(), 0L)) {
+                bloodMoonCooldowns.put(attacker.getUniqueId(), now + 8_000L);
+                attacker.addPotionEffect(new PotionEffect(PotionEffectType.ABSORPTION, 120, 0, true, false, true));
+                attacker.getWorld().spawnParticle(Particle.CRIMSON_SPORE, attacker.getLocation().add(0, 1.0, 0), 14, 0.4, 0.5, 0.4, 0.02);
+                attacker.sendActionBar(plainBold("[혈월의 포식자!] 피의 보호막 전개!", NamedTextColor.RED));
+            }
+        } else if (level >= 6) {
             double lifestealRate = (level >= 10) ? 0.08 : (level >= 8 ? 0.06 : 0.04);
             double heal = Math.min(2.5, damage * lifestealRate);
             AttributeInstance maxHpAttr = attacker.getAttribute(Attribute.MAX_HEALTH);
@@ -2489,17 +2929,24 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onPlayerDamage(EntityDamageEvent event) {
         if (!(event.getEntity() instanceof Player player)) return;
+        long now = System.currentTimeMillis();
+        Long invuln = immortalInvulnUntil.get(player.getUniqueId());
+        if (invuln != null && now < invuln) {
+            event.setCancelled(true);
+            return;
+        }
         EntityDamageEvent.DamageCause cause = event.getCause();
 
-        // 마그마 블럭 면역 & 용암 화염 저항 (BOOT_MAGMA_WALK)
-        boolean hasMagmaWalk = hasImprint(player.getInventory().getBoots(), Imprint.BOOT_MAGMA_WALK);
+        // 마그마 블럭 면역 & 용암 화염 저항 (BOOT_MAGMA_WALK / BOOT_MYTH_GLACIER_LORD)
+        boolean hasMagmaWalk = hasImprint(player.getInventory().getBoots(), Imprint.BOOT_MAGMA_WALK)
+                || hasImprint(player.getInventory().getBoots(), Imprint.BOOT_MYTH_GLACIER_LORD);
         if (hasMagmaWalk) {
             if (cause == EntityDamageEvent.DamageCause.HOT_FLOOR) {
                 event.setCancelled(true);
                 return;
             }
-            if (cause == EntityDamageEvent.DamageCause.LAVA) {
-                long now = System.currentTimeMillis();
+            if (cause == EntityDamageEvent.DamageCause.LAVA
+                    && hasImprint(player.getInventory().getBoots(), Imprint.BOOT_MAGMA_WALK)) {
                 if (now >= lavaBuffCooldowns.getOrDefault(player.getUniqueId(), 0L)) {
                     lavaBuffCooldowns.put(player.getUniqueId(), now + LAVA_BUFF_COOLDOWN_MS);
                     player.addPotionEffect(new PotionEffect(PotionEffectType.FIRE_RESISTANCE, 60, 0));
@@ -2508,18 +2955,31 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
             }
         }
 
-        // 부동명왕 폭발 저항 (LEG_TITAN_STEP)
-        if ((cause == EntityDamageEvent.DamageCause.BLOCK_EXPLOSION || cause == EntityDamageEvent.DamageCause.ENTITY_EXPLOSION)
-                && hasImprint(player.getInventory().getLeggings(), Imprint.LEG_TITAN_STEP)) {
-            event.setDamage(event.getDamage() * 0.85);
+        // 고룡의 혈갑 화염·용암 피해 -40%
+        if ((cause == EntityDamageEvent.DamageCause.FIRE || cause == EntityDamageEvent.DamageCause.FIRE_TICK
+                || cause == EntityDamageEvent.DamageCause.LAVA || cause == EntityDamageEvent.DamageCause.HOT_FLOOR)
+                && hasImprint(player.getInventory().getChestplate(), Imprint.CHEST_MYTH_DRAGONBLOOD)) {
+            event.setDamage(event.getDamage() * 0.60);
         }
 
-        // 낙하 감쇠 + 대지 충격파 (BOOT_TECTONIC)
+        // 부동명왕 / 아틀라스의 결계 폭발 저항
+        if (cause == EntityDamageEvent.DamageCause.BLOCK_EXPLOSION || cause == EntityDamageEvent.DamageCause.ENTITY_EXPLOSION) {
+            if (hasImprint(player.getInventory().getLeggings(), Imprint.LEG_MYTH_ATLAS_WARD)) {
+                event.setDamage(event.getDamage() * 0.80);
+            } else if (hasImprint(player.getInventory().getLeggings(), Imprint.LEG_TITAN_STEP)) {
+                event.setDamage(event.getDamage() * 0.85);
+            }
+        }
+
+        // 낙하 감쇠 + 대지 충격파 / 천공의 비상화
         if (cause == EntityDamageEvent.DamageCause.FALL) {
             double reduction = 0.0;
             for (ItemStack piece : player.getInventory().getArmorContents()) {
                 if (!isForgedItem(piece)) continue;
                 if (getEnhanceLevel(piece) >= 4) reduction += 0.08;
+            }
+            if (hasImprint(player.getInventory().getBoots(), Imprint.BOOT_MYTH_SKYSTRIDER)) {
+                reduction += 0.70;
             }
             if (hasImprint(player.getInventory().getBoots(), Imprint.BOOT_TECTONIC) && player.getFallDistance() >= 6.0f) {
                 reduction += 0.45;
@@ -2535,16 +2995,40 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
                 player.sendActionBar(plainBold("[대지 충격파!]", NamedTextColor.GOLD));
             }
             if (reduction > 0.0) {
-                event.setDamage(event.getDamage() * Math.max(0.15, 1.0 - Math.min(0.85, reduction)));
+                event.setDamage(event.getDamage() * Math.max(0.10, 1.0 - Math.min(0.90, reduction)));
             }
         }
 
-        // 치명상 생존 (HELM_AEGIS / CHEST_PHOENIX, 쿨타임 5분)
+        // 흉갑 신화 [불멸의 성채]: HP 2칸(4.0 HP) 이하 진입 시 2초 무적 + HP 50% 회복 + 넉백 (타 생존기 3분 공유 쿨!)
+        double afterHp = player.getHealth() - event.getFinalDamage();
+        boolean hasImmortal = hasImprint(player.getInventory().getChestplate(), Imprint.CHEST_MYTH_IMMORTAL);
+        if (hasImmortal && afterHp <= 4.0 && now >= secondChanceCooldowns.getOrDefault(player.getUniqueId(), 0L)) {
+            secondChanceCooldowns.put(player.getUniqueId(), now + SECOND_CHANCE_COOLDOWN_MS);
+            immortalInvulnUntil.put(player.getUniqueId(), now + 2_000L);
+            event.setCancelled(true);
+            AttributeInstance maxHpAttr = player.getAttribute(Attribute.MAX_HEALTH);
+            double maxHp = (maxHpAttr != null) ? maxHpAttr.getValue() : 20.0;
+            player.setHealth(Math.min(maxHp, Math.max(player.getHealth(), 4.0) + maxHp * 0.50));
+            Location loc = player.getLocation();
+            for (Entity near : player.getNearbyEntities(5.0, 3.0, 5.0)) {
+                if (near instanceof LivingEntity le && !(le instanceof Player) && !isForgeNpc(le)
+                        && !(le instanceof Tameable t && t.isTamed())) {
+                    Vector push = le.getLocation().toVector().subtract(loc.toVector()).normalize().multiply(1.1).setY(0.4);
+                    if (Double.isFinite(push.getX())) le.setVelocity(push);
+                }
+            }
+            player.getWorld().spawnParticle(Particle.TOTEM_OF_UNDYING, loc.clone().add(0, 1, 0), 35, 0.7, 0.8, 0.7, 0.25);
+            player.playSound(loc, Sound.ITEM_TOTEM_USE, 0.9f, 1.0f);
+            player.sendMessage(Component.text("[불멸의 성채!] ", NamedTextColor.RED, TextDecoration.BOLD)
+                    .append(plain("2초 무적 + HP 50% 회복 + 적 넉백 발동! (생존기 공유 쿨 3분)", NamedTextColor.GOLD)));
+            return;
+        }
+
+        // 치명상 생존 (HELM_AEGIS / CHEST_PHOENIX, 타 생존기와 3분 공유 쿨타임)
         if (event.getFinalDamage() >= player.getHealth()) {
             boolean hasAegis = hasImprint(player.getInventory().getHelmet(), Imprint.HELM_AEGIS);
             boolean hasPhoenix = hasImprint(player.getInventory().getChestplate(), Imprint.CHEST_PHOENIX);
             if (hasAegis || hasPhoenix) {
-                long now = System.currentTimeMillis();
                 if (now >= secondChanceCooldowns.getOrDefault(player.getUniqueId(), 0L)) {
                     secondChanceCooldowns.put(player.getUniqueId(), now + SECOND_CHANCE_COOLDOWN_MS);
                     event.setCancelled(true);
@@ -2558,7 +3042,7 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
                     player.getWorld().spawnParticle(Particle.TOTEM_OF_UNDYING, player.getLocation().add(0, 1, 0), 25, 0.5, 0.7, 0.5, 0.2);
                     player.playSound(player.getLocation(), Sound.ITEM_TOTEM_USE, 0.8f, 1.2f);
                     player.sendMessage(Component.text("[" + (hasPhoenix ? "불사조의 숨결!" : "불굴의 의지!") + "] ", NamedTextColor.GOLD, TextDecoration.BOLD)
-                            .append(plain("치명상을 막아냈습니다! (재사용 대기: 5분)", NamedTextColor.YELLOW)));
+                            .append(plain("치명상을 막아냈습니다! (생존기 공유 쿨 3분)", NamedTextColor.YELLOW)));
                 }
             }
         }
@@ -2567,10 +3051,72 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
     @EventHandler(ignoreCancelled = true)
     public void onFoodLevelChange(FoodLevelChangeEvent event) {
         if (!(event.getEntity() instanceof Player player)) return;
-        if (event.getFoodLevel() < player.getFoodLevel()
-                && hasImprint(player.getInventory().getHelmet(), Imprint.HELM_SATIETY)
-                && ThreadLocalRandom.current().nextDouble() < 0.30) {
+        if (event.getFoodLevel() < player.getFoodLevel()) {
+            double chance = hasImprint(player.getInventory().getHelmet(), Imprint.HELM_MYTH_PURIFICATION) ? 0.50
+                    : (hasImprint(player.getInventory().getHelmet(), Imprint.HELM_SATIETY) ? 0.30 : 0.0);
+            if (chance > 0.0 && ThreadLocalRandom.current().nextDouble() < chance) {
+                event.setCancelled(true);
+            }
+        }
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onPlayerExpChange(PlayerExpChangeEvent event) {
+        if (event.getAmount() <= 0) return;
+        if (hasImprint(event.getPlayer().getInventory().getHelmet(), Imprint.HELM_MYTH_SOVEREIGN)) {
+            event.setAmount((int) Math.ceil(event.getAmount() * 1.35));
+        }
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onPotionEffect(EntityPotionEffectEvent event) {
+        if (!(event.getEntity() instanceof Player player)) return;
+        PotionEffect next = event.getNewEffect();
+        if (next == null || next.getDuration() <= 10) return;
+        if (!hasImprint(player.getInventory().getHelmet(), Imprint.HELM_MYTH_PURIFICATION)) return;
+        PotionEffectType t = next.getType();
+        if (t == PotionEffectType.POISON || t == PotionEffectType.WITHER
+                || t == PotionEffectType.BLINDNESS || t == PotionEffectType.DARKNESS) {
+            if (event.getCause() == EntityPotionEffectEvent.Cause.PLUGIN) return;
+            int shortened = Math.max(10, (int) Math.round(next.getDuration() * 0.40));
             event.setCancelled(true);
+            player.addPotionEffect(new PotionEffect(t, shortened, next.getAmplifier(), next.isAmbient(), next.hasParticles(), next.hasIcon()));
+        }
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onPlayerToggleSneak(PlayerToggleSneakEvent event) {
+        if (!event.isSneaking()) return;
+        Player player = event.getPlayer();
+        long now = System.currentTimeMillis();
+
+        // 투구 신화 [천리안의 성관]: 웅크리기 시 10칸 적대 몹 발광 탐지 (쿨 15초)
+        if (hasImprint(player.getInventory().getHelmet(), Imprint.HELM_MYTH_OMNISCIENCE)
+                && now >= omniscienceCooldowns.getOrDefault(player.getUniqueId(), 0L)) {
+            int found = 0;
+            for (Entity e : player.getNearbyEntities(10.0, 8.0, 10.0)) {
+                if (e instanceof Monster mob && !isForgeNpc(mob)) {
+                    mob.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING, 80, 0));
+                    found++;
+                }
+            }
+            if (found > 0) {
+                omniscienceCooldowns.put(player.getUniqueId(), now + 15_000L);
+                player.playSound(player.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.7f, 1.4f);
+                player.sendActionBar(plainBold("[천리안의 성관] 주변 10칸 적대 몹 " + found + "마리 포착!", NamedTextColor.RED));
+            }
+        }
+
+        // 부츠 신화 [천공의 비상화]: 웅크린 상태 + 공중 도약 부스트 (쿨 8초)
+        if (hasImprint(player.getInventory().getBoots(), Imprint.BOOT_MYTH_SKYSTRIDER)
+                && !player.isOnGround()
+                && now >= skystriderCooldowns.getOrDefault(player.getUniqueId(), 0L)) {
+            skystriderCooldowns.put(player.getUniqueId(), now + 8_000L);
+            Vector boost = player.getLocation().getDirection().multiply(0.55).setY(0.82);
+            if (Double.isFinite(boost.getX())) player.setVelocity(boost);
+            player.getWorld().spawnParticle(Particle.CLOUD, player.getLocation(), 16, 0.4, 0.1, 0.4, 0.08);
+            player.playSound(player.getLocation(), Sound.ENTITY_WIND_CHARGE_WIND_BURST, 0.7f, 1.2f);
+            player.sendActionBar(plainBold("[천공의 비상화!] 도약 부스트!", NamedTextColor.AQUA));
         }
     }
 
@@ -2687,6 +3233,27 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
             else giveRewardItem(player, new ItemStack(Material.GOLD_NUGGET, rng.nextInt(2, 5)));
             player.sendActionBar(plainBold("[보물 감각!] 행운의 추가 전리품!", NamedTextColor.GOLD));
         }
+        // 낚싯대 신화 [심해 해류술사의 지팡이]: 25% 주변 6칸 아군 치유(+2 HP) & 0.6% 보물/뽑기권
+        if (hasImprint(rod, Imprint.ROD_MYTH_TIDAL_ORACLE)) {
+            if (rng.nextDouble() < 0.25) {
+                for (Entity near : player.getNearbyEntities(6.0, 4.0, 6.0)) {
+                    if (near instanceof Player ally) {
+                        AttributeInstance maxA = ally.getAttribute(Attribute.MAX_HEALTH);
+                        double maxHp = (maxA != null) ? maxA.getValue() : 20.0;
+                        ally.setHealth(Math.min(maxHp, ally.getHealth() + 2.0));
+                        ally.getWorld().spawnParticle(Particle.HEART, ally.getLocation().add(0, 1.5, 0), 3, 0.3, 0.3, 0.3, 0.02);
+                    }
+                }
+                AttributeInstance selfMax = player.getAttribute(Attribute.MAX_HEALTH);
+                double sMax = (selfMax != null) ? selfMax.getValue() : 20.0;
+                player.setHealth(Math.min(sMax, player.getHealth() + 2.0));
+            }
+            if (rng.nextDouble() < 0.006) {
+                if (rng.nextDouble() < 0.25) giveRewardItem(player, createForgeTicket(1));
+                else giveRewardItem(player, new ItemStack(Material.GOLD_INGOT, rng.nextInt(1, 3)));
+                player.sendActionBar(plainBold("[해류술사의 축복!] 심해 보물 인양!", NamedTextColor.RED));
+            }
+        }
         if (hasImprint(rod, Imprint.ROD_ANTI_JUNK) && event.getCaught() instanceof Item caughtItem) {
             if (isJunkLoot(caughtItem.getItemStack().getType()) && rng.nextDouble() < 0.35) {
                 caughtItem.setItemStack(new ItemStack(rng.nextBoolean() ? Material.COD : Material.SALMON));
@@ -2727,6 +3294,23 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
         return t == EntityType.SHULKER || t == EntityType.WITHER || t == EntityType.ENDER_DRAGON || t == EntityType.WARDEN;
     }
 
+    /**
+     * 보스/중간보스 여부 판별 (처형인의 심판 등 즉결 처형 효과 완전 면역!)
+     * - 바닐라 보스 + DungeonRPG 연동 PDC(dungeonrpg:boss_tier) + 스코어보드 태그 호환
+     */
+    private boolean isBossOrMiniBoss(LivingEntity entity) {
+        if (entity == null) return false;
+        EntityType t = entity.getType();
+        if (t == EntityType.ENDER_DRAGON || t == EntityType.WITHER
+                || t == EntityType.WARDEN || t == EntityType.ELDER_GUARDIAN) {
+            return true;
+        }
+        String tier = entity.getPersistentDataContainer().get(dungeonBossKey, PersistentDataType.STRING);
+        if (tier != null && !tier.isBlank()) return true;
+        Set<String> tags = entity.getScoreboardTags();
+        return tags.contains("dungeon_boss") || tags.contains("dungeon_miniboss");
+    }
+
     // 방어구 & 무기 공속 실시간 동기화 (기본 방어력은 절대 건드리지 않음!)
     private void syncPlayerArmorEffects(Player player, long now) {
         double speedBonus = 0.0;
@@ -2745,14 +3329,18 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
             else if (lvl >= 5) speedBonus += 0.0125;
             if (lvl >= 6) hpBonus += 0.5;
         }
-        if (hasImprint(helm, Imprint.HELM_NIGHT_VISION)) {
+        if (hasImprint(helm, Imprint.HELM_NIGHT_VISION) || hasImprint(helm, Imprint.HELM_MYTH_SOVEREIGN)) {
             player.addPotionEffect(new PotionEffect(PotionEffectType.NIGHT_VISION, 320, 0, true, false, false));
+        }
+        if (hasImprint(helm, Imprint.HELM_MYTH_SOVEREIGN) && player.isInWater()) {
+            player.setRemainingAir(player.getMaximumAir());
         }
         if (hasImprint(chest, Imprint.CHEST_VITALITY)) hpBonus += 2.0;
         if (hasImprint(chest, Imprint.CHEST_IRON_WILL)) {
             hpBonus += 4.0;
             kbRes += 0.35;
         }
+        if (hasImprint(chest, Imprint.CHEST_MYTH_DRAGONBLOOD)) hpBonus += 6.0;
         if (hasImprint(chest, Imprint.CHEST_REGEN_REST) && (now - lastCombatMap.getOrDefault(player.getUniqueId(), 0L) > 8_000L)) {
             AttributeInstance maxA = player.getAttribute(Attribute.MAX_HEALTH);
             if (maxA != null && player.getHealth() < maxA.getValue() && player.getHealth() > 0) {
@@ -2766,6 +3354,17 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
         }
         if (hasImprint(legs, Imprint.LEG_DASH)) speedBonus += 0.07;
         if (hasImprint(legs, Imprint.LEG_TITAN_STEP)) kbRes += 0.40;
+        if (hasImprint(legs, Imprint.LEG_MYTH_ZEPHYR)) {
+            speedBonus += 0.12;
+            player.addPotionEffect(new PotionEffect(PotionEffectType.JUMP_BOOST, 60, 0, true, false, false));
+        }
+        if (hasImprint(legs, Imprint.LEG_MYTH_ATLAS_WARD)) kbRes += 0.60;
+        if (hasImprint(boots, Imprint.BOOT_MYTH_GLACIER_LORD)) {
+            Material below = player.getLocation().getBlock().getRelative(BlockFace.DOWN).getType();
+            if (below == Material.ICE || below == Material.PACKED_ICE || below == Material.BLUE_ICE || player.isInWater()) {
+                speedBonus += 0.10;
+            }
+        }
 
         updateTransientModifier(player.getAttribute(Attribute.MOVEMENT_SPEED), modSpeedKey,
                 speedBonus, AttributeModifier.Operation.MULTIPLY_SCALAR_1);
@@ -2774,9 +3373,10 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
         updateTransientModifier(player.getAttribute(Attribute.KNOCKBACK_RESISTANCE), modKbResKey,
                 Math.min(0.85, kbRes), AttributeModifier.Operation.ADD_NUMBER);
 
-        // +6 이상 근접 무기 공격 속도 향상 (+6: +5% ~ +10: +25%)
+        // +6 이상 근접 무기 및 도끼 공격 속도 향상 (+6: +5% ~ +10: +25%)
         ItemStack mainHand = player.getInventory().getItemInMainHand();
-        double atkSpeedBonus = (getEquipSub(mainHand) == EquipSub.MELEE && getEnhanceLevel(mainHand) >= 6)
+        EquipSub mainSub = getEquipSub(mainHand);
+        double atkSpeedBonus = ((mainSub == EquipSub.MELEE || mainSub == EquipSub.AXE) && getEnhanceLevel(mainHand) >= 6)
                 ? (getEnhanceLevel(mainHand) - 5) * 0.05 : 0.0;
         updateTransientModifier(player.getAttribute(Attribute.ATTACK_SPEED), modAtkSpeedKey,
                 atkSpeedBonus, AttributeModifier.Operation.MULTIPLY_SCALAR_1);
@@ -2808,103 +3408,23 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
     }
 
     // =========================================================================
-    // 대장장이 NPC 소환 · 제거 · 보호
+    // 대장장이 NPC 소환 · 제거 · 보호 (Paper 26.3 Mannequin + 구버전 Villager 호환)
     // =========================================================================
 
-    private Villager.Profession resolveProfession(String raw) {
-        if (raw == null) return Villager.Profession.TOOLSMITH;
-        return switch (raw.toUpperCase(Locale.ROOT)) {
-            case "ARMORER" -> Villager.Profession.ARMORER;
-            case "WEAPONSMITH" -> Villager.Profession.WEAPONSMITH;
-            case "MASON" -> Villager.Profession.MASON;
-            default -> Villager.Profession.TOOLSMITH;
-        };
-    }
-
     private void spawnForgeNpc(Player player) {
-        Location loc = player.getLocation();
-        World world = loc.getWorld();
-        if (world == null) {
-            player.sendMessage(errorMsg("현재 월드 정보를 찾을 수 없습니다."));
-            return;
-        }
-        Villager villager = world.spawn(loc, Villager.class, v -> {
-            v.setProfession(resolveProfession(npcProfessionName));
-            v.setVillagerLevel(5);
-            v.setVillagerExperience(1);
-            v.setAI(false);
-            v.setSilent(true);
-            v.setInvulnerable(true);
-            v.setCollidable(false);
-            v.setPersistent(true);
-            v.setRemoveWhenFarAway(false);
-            v.getPersistentDataContainer().set(npcTagKey, PersistentDataType.BYTE, (byte) 1);
-        });
-
-        Location labelLoc = loc.clone().add(0.0, 2.30, 0.0);
-        Component labelText = Component.text(npcDisplayName, NamedTextColor.GOLD, TextDecoration.BOLD)
-                .append(Component.newline())
-                .append(Component.text(npcSubtitle, NamedTextColor.YELLOW).decoration(TextDecoration.BOLD, false));
-
-        world.spawn(labelLoc, TextDisplay.class, display -> {
-            display.text(labelText);
-            display.setBillboard(Display.Billboard.CENTER);
-            display.setDefaultBackground(false);
-            display.setBackgroundColor(Color.fromARGB(135, 38, 16, 16));
-            display.setShadowed(true);
-            display.setSeeThrough(false);
-            display.setInvulnerable(true);
-            display.setPersistent(true);
-            display.getPersistentDataContainer().set(npcLabelOwnerKey, PersistentDataType.STRING, villager.getUniqueId().toString());
-        });
-
-        player.playSound(loc, Sound.BLOCK_ANVIL_USE, 0.7f, 1.0f);
-        player.sendMessage(Component.text("[대장간 NPC] ", NamedTextColor.GOLD)
-                .append(plain("현재 위치에 대장장이 NPC를 소환했습니다! (제거: NPC를 보고 /대장간npc 제거)", NamedTextColor.GREEN)));
+        npcHelper.spawnMannequinBlacksmith(player, npcDisplayName, npcSubtitle, npcSkinName, npcSkinTexture, npcSkinSignature);
     }
 
     private void removeLookedForgeNpc(Player player) {
-        Location eye = player.getEyeLocation();
-        Vector direction = eye.getDirection().normalize();
-        Villager best = null;
-        double bestScore = -1.0;
-
-        for (Entity e : player.getNearbyEntities(6.0, 6.0, 6.0)) {
-            if (!(e instanceof Villager v) || !isForgeNpc(v)) continue;
-            Vector to = v.getLocation().add(0, 1, 0).toVector().subtract(eye.toVector());
-            double dist = to.length();
-            if (dist > 6.5) continue;
-            double dot = to.normalize().dot(direction);
-            if (dot > 0.78 && (dot - dist * 0.03) > bestScore) {
-                bestScore = dot - dist * 0.03;
-                best = v;
-            }
-        }
-        if (best == null) {
-            player.sendMessage(errorMsg("6칸 이내에서 바라보는 대장장이 NPC를 찾지 못했습니다."));
-            return;
-        }
-        removeNpcLabels(best);
-        best.remove();
-        player.playSound(player.getLocation(), Sound.ENTITY_ITEM_BREAK, 0.6f, 1.0f);
-        player.sendMessage(Component.text("[대장간 NPC] ", NamedTextColor.GOLD)
-                .append(plain("대장장이 NPC와 이름표를 제거했습니다.", NamedTextColor.YELLOW)));
+        npcHelper.removeLookedForgeNpc(player);
     }
 
-    private void removeNpcLabels(Entity villager) {
-        String ownerId = villager.getUniqueId().toString();
-        for (Entity nearby : villager.getNearbyEntities(3.0, 5.0, 3.0)) {
-            if (nearby instanceof TextDisplay display) {
-                String tag = display.getPersistentDataContainer().get(npcLabelOwnerKey, PersistentDataType.STRING);
-                if (ownerId.equals(tag)) display.remove();
-            }
-        }
+    private void removeNpcLabels(Entity entity) {
+        npcHelper.removeNpcLabels(entity);
     }
 
     private boolean isForgeNpc(Entity e) {
-        if (e == null) return false;
-        Byte m = e.getPersistentDataContainer().get(npcTagKey, PersistentDataType.BYTE);
-        return m != null && m == (byte) 1;
+        return npcHelper != null && npcHelper.isForgeNpc(e);
     }
 
     @EventHandler(priority = EventPriority.HIGH)
@@ -2979,7 +3499,7 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
 
     private void openMainGui(Player player) {
         ForgeGuiHolder h = new ForgeGuiHolder(GuiType.MAIN, 1);
-        Inventory inv = Bukkit.createInventory(h, 45, plainBold("CustomForge 대장간 v1.1", NamedTextColor.GOLD));
+        Inventory inv = Bukkit.createInventory(h, 45, plainBold("✦ CustomForge 대장간 v1.2 ✦", NamedTextColor.GOLD));
         h.setInventory(inv);
         renderMainGui(h, player);
         player.openInventory(inv);
@@ -3045,9 +3565,19 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
 
     private void openGuideGui(Player player) {
         ForgeGuiHolder h = new ForgeGuiHolder(GuiType.GUIDE, 1);
-        Inventory inv = Bukkit.createInventory(h, 27, plainBold("강화 · 각인 · 스킬 도감", NamedTextColor.DARK_AQUA));
+        Inventory inv = Bukkit.createInventory(h, 27, plainBold("강화 · 각인 · 신화 도감", NamedTextColor.DARK_AQUA));
         h.setInventory(inv);
         renderGuideGui(h, player);
+        player.openInventory(inv);
+    }
+
+    private void openMythicCodexGui(Player player, boolean showAll, int page) {
+        ForgeGuiHolder h = new ForgeGuiHolder(GuiType.MYTHIC_CODEX, 3);
+        h.codexShowAll = showAll;
+        h.codexPage = Math.max(0, page);
+        Inventory inv = Bukkit.createInventory(h, 54, plainBold("✦ 영구 신화 각인 도감 (36종) ✦", NamedTextColor.RED));
+        h.setInventory(inv);
+        renderMythicCodexGui(h, player);
         player.openInventory(inv);
     }
 
@@ -3084,16 +3614,19 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
         inv.setItem(10, simpleIcon(Material.ANVIL, plainBold("장비 강화 (0 → +10)", NamedTextColor.AQUA), enhLore));
 
         int tickets = countTickets(player, forgeTicketKey);
+        int legTickets = countTickets(player, legendaryTicketKey);
+        int mythTickets = countTickets(player, mythicTicketKey);
         PityData pity = getPity(player.getUniqueId());
         inv.setItem(12, simpleIcon(
                 Material.NETHER_STAR,
-                plainBold("각인 뽑기 (3슬롯 · 138종)", NamedTextColor.LIGHT_PURPLE),
+                plainBold("각인 뽑기 (3슬롯 · 174종)", NamedTextColor.LIGHT_PURPLE),
                 List.of(
                         plain("보유 뽑기권: " + tickets + "장", NamedTextColor.GOLD),
                         plain("비용: 뽑기권 1장 (없으면 " + formatMoney(gachaCostMoney) + " + " + gachaCostLevels + "Lv)", NamedTextColor.WHITE),
                         plain("천장: 영웅 " + pity.epicCount + "/" + pityEpicLimit
                                 + " · 전설 " + pity.legendaryCount + "/" + pityLegendaryLimit, NamedTextColor.AQUA),
-                        plain("지정 선택: " + pity.selectorPoints + "/" + pitySelectorLimit, NamedTextColor.GOLD),
+                        plain("지정 선택: " + pity.selectorPoints + "/" + pitySelectorLimit
+                                + " | 3번 슬롯 신화 " + String.format(Locale.ROOT, "%.2f%%", chanceMythicSlot3 * 100.0), NamedTextColor.RED),
                         Component.empty(),
                         plain("▶ 클릭하여 각인 뽑기 열기", NamedTextColor.GREEN)
                 )
@@ -3126,6 +3659,54 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
                                 + " · 프리미엄 " + Math.max(0, ranchPremiumLimit - rData.premiumUsed), NamedTextColor.AQUA),
                         Component.empty(),
                         plain("▶ 클릭하여 교환소 열기", NamedTextColor.GREEN)
+                )
+        ));
+
+        // 3행: 영구 신화 도감(20) · +7~+10 스킨 ON/OFF 토글(22) · 전설/신화 랜덤권 사용(24)
+        MythicCodexManager.CodexEntry codex = mythicCodex.get(player.getUniqueId());
+        ItemStack codexIcon = simpleIcon(
+                Material.DRAGON_HEAD,
+                plainBold("✦ 영구 신화 각인 도감 ✦", NamedTextColor.RED),
+                List.of(
+                        plain("해금 현황: " + codex.unlocked.size() + " / " + Imprint.allMythics().size() + "종", NamedTextColor.GOLD),
+                        plain("보유 신화 파편: " + codex.fragments + "개 (3개 = 미보유 확정!)", NamedTextColor.AQUA),
+                        plain("해금한 신화는 +7 이상 3번 슬롯에 무료 교체 장착!", NamedTextColor.GRAY),
+                        Component.empty(),
+                        plain("▶ 클릭하여 신화 도감 열기", NamedTextColor.GREEN)
+                )
+        );
+        inv.setItem(20, codexIcon);
+
+        List<Component> skinLore = new ArrayList<>();
+        if (target == null) {
+            skinLore.add(plain("먼저 장비를 선택하세요!", NamedTextColor.GRAY));
+        } else {
+            int tLvl = getEnhanceLevel(target);
+            boolean off = skinHelper.isSkinDisabled(target);
+            skinLore.add(plain("현재 단계: " + skinHelper.describeSkinStage(tLvl), NamedTextColor.AQUA));
+            skinLore.add(plain("장비 스킨 상태: " + (off ? "OFF (바닐라 외형)" : "ON (진화 외형)"),
+                    off ? NamedTextColor.RED : NamedTextColor.GREEN));
+            if (!skinHelper.isSkinsEnabled()) {
+                skinLore.add(plain("※ 서버 리소스팩 활성화 전 대기 상태입니다.", NamedTextColor.DARK_GRAY));
+            }
+            skinLore.add(Component.empty());
+            skinLore.add(plain("▶ 클릭하여 이 장비 스킨 ON / OFF 전환", NamedTextColor.YELLOW));
+        }
+        inv.setItem(22, simpleIcon(
+                (target != null && !skinHelper.isSkinDisabled(target)) ? Material.SPYGLASS : Material.TINTED_GLASS,
+                plainBold("장비 외형 스킨 (+7 ~ +10)", NamedTextColor.AQUA),
+                skinLore
+        ));
+
+        inv.setItem(24, simpleIcon(
+                Material.ENCHANTED_GOLDEN_APPLE,
+                plainBold("★ 전설 / 신화 랜덤권 사용 ★", NamedTextColor.GOLD),
+                List.of(
+                        plain("보유 전설 각인 랜덤권: " + legTickets + "장", NamedTextColor.GOLD),
+                        plain("보유 신화 각인 랜덤권: " + mythTickets + "장", NamedTextColor.RED),
+                        Component.empty(),
+                        plain("▶ 좌클릭: 전설 각인 랜덤권 1장 사용", NamedTextColor.YELLOW),
+                        plain("▶ 우클릭: 신화 각인 랜덤권 1장 사용", NamedTextColor.LIGHT_PURPLE)
                 )
         ));
 
@@ -3289,10 +3870,21 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
                 Material.BOOK,
                 plainBold("각인 확률 & 천장 안내", NamedTextColor.AQUA),
                 List.of(
-                        plain("일반 55% · 희귀 30% · 영웅 12% · 전설 3%", NamedTextColor.WHITE),
+                        plain("1·2번 슬롯: 일반 55% · 희귀 30% · 영웅 12% · 전설 3%", NamedTextColor.WHITE),
+                        plain("3번 슬롯(+7): 신화 " + String.format(Locale.ROOT, "%.2f%%", chanceMythicSlot3 * 100.0) + " 추가! (3번 전용)", NamedTextColor.RED),
                         plain("영웅 천장: " + pity.epicCount + " / " + pityEpicLimit, NamedTextColor.LIGHT_PURPLE),
                         plain("전설 천장: " + pity.legendaryCount + " / " + pityLegendaryLimit, NamedTextColor.GOLD),
                         plain("지정 선택 천장: " + pity.selectorPoints + " / " + pitySelectorLimit, NamedTextColor.GREEN)
+                )
+        ));
+
+        MythicCodexManager.CodexEntry codex = mythicCodex.get(player.getUniqueId());
+        inv.setItem(20, simpleIcon(
+                Material.DRAGON_HEAD,
+                plainBold("✦ 영구 신화 도감 (" + codex.unlocked.size() + "/36) ✦", NamedTextColor.RED),
+                List.of(
+                        plain("보유 신화 파편: " + codex.fragments + "개 (3개 = 미보유 확정)", NamedTextColor.GOLD),
+                        plain("▶ 클릭하여 3번 슬롯 신화 교체/해금", NamedTextColor.GREEN)
                 )
         ));
 
@@ -3342,6 +3934,7 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
 
         Imprint rolled = pending.rolledImprint;
         Material mat = switch (rolled.rarity) {
+            case MYTHIC -> Material.DRAGON_HEAD;
             case LEGENDARY -> Material.NETHER_STAR;
             case EPIC -> Material.AMETHYST_CLUSTER;
             case RARE -> Material.DIAMOND;
@@ -3400,12 +3993,13 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
             ));
         }
 
-        // 모든 해당 장비 각인 표시 (10~14개)
-        List<Imprint> list = Imprint.allForSub(sub);
+        // 모든 해당 장비 일반~전설 각인 표시 (10~14개, 신화는 도감/파편 전용)
+        List<Imprint> list = Imprint.nonMythicForSub(sub);
         for (int i = 0; i < list.size() && i < SELECTOR_SLOTS.length; i++) {
             Imprint imp = list.get(i);
             boolean blocked = isImprintBlockedOnSlot(target, chosen, imp);
             Material mat = blocked ? Material.BARRIER : switch (imp.rarity) {
+                case MYTHIC -> Material.DRAGON_HEAD;
                 case LEGENDARY -> Material.NETHER_STAR;
                 case EPIC -> Material.AMETHYST_CLUSTER;
                 case RARE -> Material.DIAMOND;
@@ -3504,15 +4098,112 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
                 plain("방식 2: 사망 보존 & 네더라이트 100% 전승!", NamedTextColor.YELLOW)
         )));
 
-        inv.setItem(15, simpleIcon(Material.NETHER_STAR, plainBold("각인 138종 · 밸런스 캡", NamedTextColor.LIGHT_PURPLE), List.of(
-                plain("도구·무기·낚싯대 14종 / 방어구 4부위 10종씩", NamedTextColor.WHITE),
-                plain("천장: 20회 영웅 / 60회 전설 / 120회 지정 선택!", NamedTextColor.GOLD),
-                plain("광물 전용 자동 제련 · 낚싯대 미끼 III 상한", NamedTextColor.AQUA),
-                plain("가축 약탈 I 상한 · 풍요의 사냥(가축 제외 6%/3%)", NamedTextColor.GREEN),
-                plain("황금 곡괭이(5%/2%) · 황금 낫(5%/3%) · 쌍바늘(4%)", NamedTextColor.RED)
+        inv.setItem(15, simpleIcon(Material.NETHER_STAR, plainBold("각인 174종 · 신화 36종 · 캡", NamedTextColor.LIGHT_PURPLE), List.of(
+                plain("기존 138종 + 신화 36종 (3번 슬롯 전용!)", NamedTextColor.RED),
+                plain("영구 신화 도감 · 중복 시 파편 1개 (3개 확정 해금)", NamedTextColor.GOLD),
+                plain("천장: 20회 영웅 / 60회 전설 / 120회 지정 선택!", NamedTextColor.AQUA),
+                plain("생존기(불굴·불사조·불멸의 성채) 3분 공유 쿨타임", NamedTextColor.YELLOW),
+                plain("처형인의 심판: 보스·중간보스 완전 면역", NamedTextColor.GREEN)
         )));
 
         inv.setItem(22, simpleIcon(Material.OAK_DOOR, plain("◀ 대장간으로", NamedTextColor.YELLOW), List.of()));
+    }
+
+    private void renderMythicCodexGui(ForgeGuiHolder holder, Player player) {
+        Inventory inv = holder.getInventory();
+        inv.clear();
+        fillBackground(inv, Material.BLACK_STAINED_GLASS_PANE);
+
+        ItemStack target = getTargetItem(player);
+        EquipSub targetSub = getEquipSub(target);
+        MythicCodexManager.CodexEntry codex = mythicCodex.get(player.getUniqueId());
+        boolean showAll = holder.codexShowAll || targetSub == null;
+
+        List<Imprint> list = showAll ? Imprint.allMythics() : Imprint.mythicForSub(targetSub);
+        int perPage = CODEX_SLOTS.length;
+        int maxPage = Math.max(0, (list.size() - 1) / perPage);
+        holder.codexPage = Math.max(0, Math.min(maxPage, holder.codexPage));
+
+        // 상단 1행: 필터 전환(2) · 대상 장비 미리보기(4) · 신화 파편 현황(6)
+        inv.setItem(2, simpleIcon(
+                showAll ? Material.COMPASS : Material.ANVIL,
+                plainBold(showAll ? "보기: 전체 신화 36종" : ("보기: " + targetSub.koreanLabel + " 전용 신화"), NamedTextColor.GOLD),
+                List.of(
+                        plain("클릭하여 [현재 장비 전용] ↔ [전체 36종] 전환", NamedTextColor.YELLOW),
+                        plain("총 해금: " + codex.unlocked.size() + " / " + Imprint.allMythics().size() + "종", NamedTextColor.AQUA)
+                )
+        ));
+        inv.setItem(4, buildTargetPreview(target, true));
+        inv.setItem(6, simpleIcon(
+                Material.AMETHYST_CLUSTER,
+                plainBold("신화 파편: " + codex.fragments + "개", NamedTextColor.LIGHT_PURPLE),
+                List.of(
+                        plain("중복 신화 획득 시 신화 파편 +1 자동 지급!", NamedTextColor.GRAY),
+                        plain("파편 " + MythicCodexManager.FRAGMENTS_PER_UNLOCK + "개로 미보유 신화 1종 확정 해금!", NamedTextColor.GOLD),
+                        plain("▶ 미보유 신화를 Shift+좌클릭하여 해금", NamedTextColor.GREEN)
+                )
+        ));
+
+        int start = holder.codexPage * perPage;
+        int end = Math.min(list.size(), start + perPage);
+        for (int i = start; i < end; i++) {
+            Imprint imp = list.get(i);
+            boolean unlocked = codex.unlocked.contains(imp.name());
+            boolean equippedOnTarget = target != null && getImprint(target, 3) == imp;
+            boolean matchesTarget = targetSub != null && targetSub == imp.sub;
+
+            List<Component> lore = new ArrayList<>();
+            lore.add(plain("전용 부위: " + imp.sub.koreanLabel + " (3번 슬롯 전용)", NamedTextColor.DARK_GRAY));
+            lore.add(plain("효과: " + imp.desc, NamedTextColor.WHITE));
+            lore.add(Component.empty());
+            if (equippedOnTarget) {
+                lore.add(plainBold("✔ 현재 장비 3번 슬롯에 장착 중!", NamedTextColor.GREEN));
+            } else if (unlocked) {
+                if (!matchesTarget) {
+                    lore.add(plain("해금 완료! (" + imp.sub.koreanLabel + " 선택 시 장착 가능)", NamedTextColor.YELLOW));
+                } else if (target == null || getEnhanceLevel(target) < 7) {
+                    lore.add(plain("해금 완료! (+7 강화 이상 장비에 무료 장착)", NamedTextColor.RED));
+                } else if (isImprintBlockedOnSlot(target, 3, imp)) {
+                    lore.add(plain("1·2번 슬롯 각인과 상충하여 장착 불가!", NamedTextColor.RED));
+                } else {
+                    lore.add(plainBold("▶ 좌클릭: 3번 슬롯에 무료 교체 장착!", NamedTextColor.GREEN));
+                }
+            } else {
+                lore.add(plain("✖ 미보유 신화 각인", NamedTextColor.RED));
+                if (codex.fragments >= MythicCodexManager.FRAGMENTS_PER_UNLOCK) {
+                    lore.add(plainBold("▶ Shift+좌클릭: 파편 3개로 확정 해금!", NamedTextColor.GOLD));
+                } else {
+                    lore.add(plain("파편 " + codex.fragments + " / " + MythicCodexManager.FRAGMENTS_PER_UNLOCK + " 필요", NamedTextColor.DARK_GRAY));
+                }
+            }
+
+            Material mat = unlocked
+                    ? (equippedOnTarget ? Material.NETHER_STAR : Material.REDSTONE_BLOCK)
+                    : Material.GRAY_DYE;
+            ItemStack icon = simpleIcon(
+                    mat,
+                    plainBold("[신화] " + imp.label, unlocked ? NamedTextColor.RED : NamedTextColor.DARK_GRAY),
+                    lore
+            );
+            if (unlocked) {
+                ItemMeta m = icon.getItemMeta();
+                if (m != null) {
+                    m.setEnchantmentGlintOverride(true);
+                    icon.setItemMeta(m);
+                }
+            }
+            inv.setItem(CODEX_SLOTS[i - start], icon);
+        }
+
+        if (holder.codexPage > 0) {
+            inv.setItem(45, simpleIcon(Material.ARROW, plainBold("◀ 이전 페이지", NamedTextColor.YELLOW), List.of()));
+        }
+        inv.setItem(48, simpleIcon(Material.OAK_DOOR, plainBold("◀ 대장간으로", NamedTextColor.YELLOW), List.of()));
+        inv.setItem(50, simpleIcon(Material.NETHER_STAR, plainBold("신화 랜덤권 사용 (" + countTickets(player, mythicTicketKey) + "장)", NamedTextColor.RED),
+                List.of(plain("▶ 클릭하여 신화 각인 랜덤권 1장 사용", NamedTextColor.YELLOW))));
+        if (holder.codexPage < maxPage) {
+            inv.setItem(53, simpleIcon(Material.ARROW, plainBold("다음 페이지 ▶", NamedTextColor.YELLOW), List.of()));
+        }
     }
 
     private ItemStack buildTargetPreview(ItemStack target, boolean showHint) {
@@ -3579,6 +4270,19 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
                         renderMainGui(holder, player);
                     }
                     case 16 -> openRanchGui(player);
+                    case 20 -> openMythicCodexGui(player, false, 0);
+                    case 22 -> {
+                        handleToggleSkin(player);
+                        renderMainGui(holder, player);
+                    }
+                    case 24 -> {
+                        if (event.getClick() == ClickType.RIGHT || event.getClick() == ClickType.SHIFT_RIGHT) {
+                            handleUseMythicRandomTicket(player);
+                            renderMainGui(holder, player);
+                        } else {
+                            handleUseLegendaryRandomTicket(player);
+                        }
+                    }
                     case 29 -> {
                         handleBuyProtect(player, event.getClick() == ClickType.SHIFT_LEFT ? 5 : 1);
                         renderMainGui(holder, player);
@@ -3611,6 +4315,7 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
                     case 11 -> handleGachaRoll(player, 1);
                     case 13 -> handleGachaRoll(player, 2);
                     case 15 -> handleGachaRoll(player, 3);
+                    case 20 -> openMythicCodexGui(player, false, 0);
                     case 24 -> {
                         PityData pity = getPity(player.getUniqueId());
                         if (pity.selectorPoints >= pitySelectorLimit) {
@@ -3622,6 +4327,40 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
                     case 36 -> openMainGui(player);
                     default -> {
                     }
+                }
+            }
+            case MYTHIC_CODEX -> {
+                if (slot == 48) {
+                    openMainGui(player);
+                    return;
+                }
+                if (slot == 2) {
+                    openMythicCodexGui(player, !holder.codexShowAll, 0);
+                    player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.5f, 1.2f);
+                    return;
+                }
+                if (slot == 45 && holder.codexPage > 0) {
+                    openMythicCodexGui(player, holder.codexShowAll, holder.codexPage - 1);
+                    return;
+                }
+                if (slot == 53) {
+                    openMythicCodexGui(player, holder.codexShowAll, holder.codexPage + 1);
+                    return;
+                }
+                if (slot == 50) {
+                    handleUseMythicRandomTicket(player);
+                    renderMythicCodexGui(holder, player);
+                    return;
+                }
+                int pos = -1;
+                for (int i = 0; i < CODEX_SLOTS.length; i++) {
+                    if (CODEX_SLOTS[i] == slot) {
+                        pos = i;
+                        break;
+                    }
+                }
+                if (pos >= 0) {
+                    handleMythicCodexClick(player, holder, pos, event.getClick());
                 }
             }
             case GACHA_CONFIRM -> {
@@ -3702,6 +4441,156 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
             case SELECTOR -> renderSelectorGui(holder, player);
             case RANCH -> renderRanchGui(holder, player);
             case GUIDE -> renderGuideGui(holder, player);
+            case MYTHIC_CODEX -> renderMythicCodexGui(holder, player);
+        }
+    }
+
+    private void handleToggleSkin(Player player) {
+        ItemStack target = getTargetItem(player);
+        if (target == null) {
+            player.sendMessage(errorMsg("스킨을 전환할 장비를 먼저 선택하세요!"));
+            return;
+        }
+        boolean nowOn = skinHelper.toggleSkin(target);
+        applyEnhancementsToItem(target, getEnhanceLevel(target), getImprint(target, 1), getImprint(target, 2), getImprint(target, 3));
+        player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.6f, nowOn ? 1.35f : 0.85f);
+        player.sendMessage(Component.text("[장비 스킨] ", NamedTextColor.AQUA, TextDecoration.BOLD)
+                .append(plain("선택 장비의 +7~+10 외형 스킨을 " + (nowOn ? "ON" : "OFF") + "로 전환했습니다.", NamedTextColor.WHITE)));
+    }
+
+    private void handleMythicCodexClick(Player player, ForgeGuiHolder holder, int pos, ClickType click) {
+        ItemStack target = getTargetItem(player);
+        EquipSub targetSub = getEquipSub(target);
+        boolean showAll = holder.codexShowAll || targetSub == null;
+        List<Imprint> list = showAll ? Imprint.allMythics() : Imprint.mythicForSub(targetSub);
+        int idx = holder.codexPage * CODEX_SLOTS.length + pos;
+        if (idx < 0 || idx >= list.size()) return;
+
+        Imprint chosen = list.get(idx);
+        UUID uuid = player.getUniqueId();
+
+        if (mythicCodex.isUnlocked(uuid, chosen)) {
+            if (target == null || targetSub != chosen.sub) {
+                player.sendMessage(errorMsg(chosen.sub.koreanLabel + " 장비를 선택한 뒤 클릭해 주세요!"));
+                player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.7f, 1.0f);
+                return;
+            }
+            if (getEnhanceLevel(target) < 7) {
+                player.sendMessage(errorMsg("신화 각인은 +7 이상 강화된 장비의 3번 슬롯에만 장착할 수 있습니다!"));
+                player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.7f, 1.0f);
+                return;
+            }
+            if (isImprintBlockedOnSlot(target, 3, chosen)) {
+                player.sendMessage(errorMsg("1·2번 슬롯 각인과 같은 계열/상충 관계여서 장착할 수 없습니다!"));
+                player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.7f, 1.0f);
+                return;
+            }
+            applyEnhancementsToItem(target, getEnhanceLevel(target), getImprint(target, 1), getImprint(target, 2), chosen);
+            syncPlayerArmorEffects(player, System.currentTimeMillis());
+            player.playSound(player.getLocation(), Sound.BLOCK_ANVIL_USE, 0.8f, 1.35f);
+            player.sendMessage(Component.text("[신화 도감 장착] ", NamedTextColor.RED, TextDecoration.BOLD)
+                    .append(plain("3번 슬롯 → ", NamedTextColor.GRAY))
+                    .append(plainBold("[신화] " + chosen.label, NamedTextColor.RED)));
+            renderMythicCodexGui(holder, player);
+        } else {
+            if (click != ClickType.SHIFT_LEFT) {
+                player.sendMessage(errorMsg("미보유 신화입니다! 파편 3개를 모은 뒤 Shift+좌클릭으로 확정 해금하세요."));
+                player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.7f, 1.0f);
+                return;
+            }
+            if (!mythicCodex.unlockWithFragments(uuid, chosen)) {
+                player.sendMessage(errorMsg("신화 파편이 부족합니다! (필요: " + MythicCodexManager.FRAGMENTS_PER_UNLOCK + "개)"));
+                player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.7f, 1.0f);
+                return;
+            }
+            dataDirty = true;
+            player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 0.85f, 1.1f);
+            player.sendMessage(Component.text("[파편 확정 해금!] ", NamedTextColor.RED, TextDecoration.BOLD)
+                    .append(plainBold("[신화] " + chosen.label, NamedTextColor.GOLD))
+                    .append(plain("을(를) 영구 신화 도감에 등록했습니다!", NamedTextColor.GREEN)));
+            renderMythicCodexGui(holder, player);
+        }
+    }
+
+    private void handleUseLegendaryRandomTicket(Player player) {
+        ItemStack target = getTargetItem(player);
+        Integer invSlot = selectedSlots.get(player.getUniqueId());
+        if (target == null || invSlot == null) {
+            player.sendMessage(errorMsg("전설 각인을 부여할 장비를 먼저 선택해 주세요!"));
+            return;
+        }
+        if (countTickets(player, legendaryTicketKey) < 1) {
+            player.sendMessage(errorMsg("전설 각인 랜덤권이 없습니다!"));
+            player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.7f, 1.0f);
+            return;
+        }
+        int targetSlot = firstUnlockedEmptySlot(target);
+        EquipSub sub = getEquipSub(target);
+        List<Imprint> pool = filterAllowedPool(target, targetSlot, Imprint.poolFor(sub, Rarity.LEGENDARY));
+        if (pool.isEmpty()) pool = Imprint.poolFor(sub, Rarity.LEGENDARY);
+        if (pool.isEmpty()) {
+            player.sendMessage(errorMsg("이 장비에 적용 가능한 전설 각인이 없습니다."));
+            return;
+        }
+        consumeTicket(player, legendaryTicketKey, 1);
+        Imprint rolled = pool.get(ThreadLocalRandom.current().nextInt(pool.size()));
+        String uid = ensureForgeUid(target);
+        pendingGachaMap.put(player.getUniqueId(), new PendingGacha(
+                invSlot, uid, targetSlot, getImprint(target, targetSlot), rolled, true
+        ));
+        player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 0.8f, 1.15f);
+        player.sendMessage(Component.text("[전설 랜덤권] ", NamedTextColor.GOLD, TextDecoration.BOLD)
+                .append(plain("결과: ", NamedTextColor.WHITE))
+                .append(plainBold("[전설] " + rolled.label, NamedTextColor.GOLD)));
+        openGachaConfirmGui(player);
+    }
+
+    private void handleUseMythicRandomTicket(Player player) {
+        if (countTickets(player, mythicTicketKey) < 1) {
+            player.sendMessage(errorMsg("신화 각인 랜덤권이 없습니다!"));
+            player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.7f, 1.0f);
+            return;
+        }
+        ItemStack target = getTargetItem(player);
+        EquipSub sub = getEquipSub(target);
+        List<Imprint> pool = (sub != null) ? Imprint.mythicForSub(sub) : Imprint.allMythics();
+        if (pool.isEmpty()) pool = Imprint.allMythics();
+
+        consumeTicket(player, mythicTicketKey, 1);
+        Imprint rolled = pool.get(ThreadLocalRandom.current().nextInt(pool.size()));
+        handleMythicObtained(player, rolled, target, "신화 각인 랜덤권");
+    }
+
+    private void handleMythicObtained(Player player, Imprint mythic, ItemStack target, String sourceLabel) {
+        boolean newlyUnlocked = mythicCodex.recordObtain(player.getUniqueId(), mythic);
+        dataDirty = true;
+
+        if (newlyUnlocked) {
+            Bukkit.broadcast(Component.text("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━", NamedTextColor.RED));
+            Bukkit.broadcast(Component.text("[신화 각인 강림!] ", NamedTextColor.RED, TextDecoration.BOLD)
+                    .append(plain(player.getName() + "님이 " + sourceLabel + "으로 ", NamedTextColor.WHITE))
+                    .append(plainBold("[신화] " + mythic.label, NamedTextColor.GOLD))
+                    .append(plain("을(를) 도감에 해금했습니다!", NamedTextColor.YELLOW)));
+            Bukkit.broadcast(Component.text("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━", NamedTextColor.RED));
+            for (Player online : Bukkit.getOnlinePlayers()) {
+                online.playSound(online.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 0.75f, 0.95f);
+            }
+            if (target != null && getEquipSub(target) == mythic.sub && getEnhanceLevel(target) >= 7
+                    && getImprint(target, 3) == null && !isImprintBlockedOnSlot(target, 3, mythic)) {
+                applyEnhancementsToItem(target, getEnhanceLevel(target), getImprint(target, 1), getImprint(target, 2), mythic);
+                syncPlayerArmorEffects(player, System.currentTimeMillis());
+                player.sendMessage(Component.text("[자동 장착] ", NamedTextColor.GREEN, TextDecoration.BOLD)
+                        .append(plain("비어 있던 3번 슬롯에 [신화] " + mythic.label + "을(를) 즉시 장착했습니다!", NamedTextColor.WHITE)));
+            } else {
+                player.sendMessage(Component.text("[영구 도감 등록] ", NamedTextColor.GOLD)
+                        .append(plain("대장간 [영구 신화 도감]에서 +7 이상 장비 3번 슬롯에 언제든 무료 장착할 수 있습니다!", NamedTextColor.AQUA)));
+            }
+        } else {
+            int frags = mythicCodex.get(player.getUniqueId()).fragments;
+            player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 0.75f, 1.35f);
+            player.sendMessage(Component.text("[신화 중복 → 파편 전환] ", NamedTextColor.LIGHT_PURPLE, TextDecoration.BOLD)
+                    .append(plain("[신화] " + mythic.label + " 중복! ", NamedTextColor.WHITE))
+                    .append(plainBold("신화 파편 +1 (보유: " + frags + "개)", NamedTextColor.GOLD)));
         }
     }
 
@@ -3884,6 +4773,23 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
             player.setLevel(Math.max(0, player.getLevel() - gachaCostLevels));
         }
 
+        // 3번 슬롯(+7) 전용 신화 0.15% 초희귀 판정!
+        EquipSub sub = getEquipSub(target);
+        if (imprintSlot == 3 && chanceMythicSlot3 > 0.0
+                && ThreadLocalRandom.current().nextDouble() < chanceMythicSlot3) {
+            List<Imprint> mPool = Imprint.mythicForSub(sub);
+            if (!mPool.isEmpty()) {
+                PityData p = getPity(player.getUniqueId());
+                p.totalRolls += 1;
+                p.selectorPoints += 1;
+                dataDirty = true;
+                Imprint mRolled = mPool.get(ThreadLocalRandom.current().nextInt(mPool.size()));
+                handleMythicObtained(player, mRolled, target, "3번 슬롯 각인 뽑기");
+                openGachaGui(player);
+                return;
+            }
+        }
+
         PityData pity = getPity(player.getUniqueId());
         boolean hitPity = false;
         Rarity rarity;
@@ -3917,10 +4823,9 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
         }
         dataDirty = true;
 
-        EquipSub sub = getEquipSub(target);
         List<Imprint> pool = filterAllowedPool(target, imprintSlot, Imprint.poolFor(sub, rarity));
-        if (pool.isEmpty()) pool = filterAllowedPool(target, imprintSlot, Imprint.allForSub(sub));
-        if (pool.isEmpty()) pool = Imprint.allForSub(sub);
+        if (pool.isEmpty()) pool = filterAllowedPool(target, imprintSlot, Imprint.nonMythicForSub(sub));
+        if (pool.isEmpty()) pool = Imprint.nonMythicForSub(sub);
         Imprint rolled = pool.get(ThreadLocalRandom.current().nextInt(pool.size()));
         String uid = ensureForgeUid(target);
 
@@ -3981,7 +4886,7 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
         ItemStack target = getTargetItem(player);
         if (target == null || !isSlotUnlocked(target, targetSlot)) return;
 
-        List<Imprint> list = Imprint.allForSub(getEquipSub(target));
+        List<Imprint> list = Imprint.nonMythicForSub(getEquipSub(target));
         if (index < 0 || index >= list.size()) return;
         Imprint chosen = list.get(index);
         if (isImprintBlockedOnSlot(target, targetSlot, chosen)) {
@@ -4147,6 +5052,7 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
         playerLastFace.remove(uuid);
         activeAreaMiners.remove(uuid);
         comboMap.remove(uuid);
+        sprintSeconds.remove(uuid);
     }
 
     // =========================================================================
@@ -4205,7 +5111,7 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
             return true;
         }
         if (args.length == 0) {
-            sender.sendMessage(errorMsg("사용법: /대장간관리 <리로드|뽑기권지급|방지권지급|선택권지급|강화설정>"));
+            sender.sendMessage(errorMsg("사용법: /대장간관리 <리로드|뽑기권지급|방지권지급|선택권지급|전설권지급|신화권지급|파편지급|신화해금|강화설정>"));
             return true;
         }
         switch (args[0].toLowerCase(Locale.ROOT)) {
@@ -4213,7 +5119,7 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
                 reloadConfig();
                 loadSettings();
                 loadLevelRules();
-                sender.sendMessage(Component.text("[관리자] CustomForge v1.1.0 config.yml 리로드 완료!", NamedTextColor.GREEN));
+                sender.sendMessage(Component.text("[관리자] CustomForge v1.2.0 config.yml 리로드 완료!", NamedTextColor.GREEN));
             }
             case "ticket", "뽑기권지급" -> {
                 if (!(sender instanceof Player player)) return true;
@@ -4234,6 +5140,48 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
                 dataDirty = true;
                 player.sendMessage(Component.text("[관리자] 지정 각인 선택 포인트 +" + pitySelectorLimit + "pt 지급!", NamedTextColor.GOLD));
             }
+            case "legendticket", "전설권지급" -> {
+                if (!(sender instanceof Player player)) return true;
+                int n = parseCount(args, 1, 1);
+                giveRewardItem(player, createLegendaryRandomTicket(n));
+                player.sendMessage(Component.text("[관리자] 전설 각인 랜덤권 " + n + "장 지급!", NamedTextColor.GOLD));
+            }
+            case "mythicticket", "신화권지급" -> {
+                if (!(sender instanceof Player player)) return true;
+                int n = parseCount(args, 1, 1);
+                giveRewardItem(player, createMythicRandomTicket(n));
+                player.sendMessage(Component.text("[관리자] 신화 각인 랜덤권 " + n + "장 지급!", NamedTextColor.RED));
+            }
+            case "fragment", "파편지급" -> {
+                if (!(sender instanceof Player player)) return true;
+                int n = parseCount(args, 1, 3);
+                mythicCodex.get(player.getUniqueId()).fragments += n;
+                dataDirty = true;
+                player.sendMessage(Component.text("[관리자] 신화 파편 +" + n + "개 지급!", NamedTextColor.LIGHT_PURPLE));
+            }
+            case "unlockmythic", "신화해금" -> {
+                if (!(sender instanceof Player player)) return true;
+                if (args.length < 2) {
+                    player.sendMessage(errorMsg("사용법: /대장간관리 신화해금 <전체|각인ID>"));
+                    return true;
+                }
+                if (args[1].equalsIgnoreCase("all") || args[1].equals("전체")) {
+                    for (Imprint imp : Imprint.allMythics()) {
+                        mythicCodex.get(player.getUniqueId()).unlocked.add(imp.name());
+                    }
+                    dataDirty = true;
+                    player.sendMessage(Component.text("[관리자] 신화 36종 전체 영구 도감 해금 완료!", NamedTextColor.RED));
+                } else {
+                    Imprint imp = Imprint.fromName(args[1]);
+                    if (imp == null || !imp.isMythic()) {
+                        player.sendMessage(errorMsg("올바른 신화 각인 ID가 아닙니다: " + args[1]));
+                        return true;
+                    }
+                    mythicCodex.get(player.getUniqueId()).unlocked.add(imp.name());
+                    dataDirty = true;
+                    player.sendMessage(Component.text("[관리자] [신화] " + imp.label + " 도감 해금 완료!", NamedTextColor.RED));
+                }
+            }
             case "setlevel", "강화설정" -> {
                 if (!(sender instanceof Player player)) return true;
                 if (args.length < 2) {
@@ -4250,7 +5198,7 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
                 syncPlayerArmorEffects(player, System.currentTimeMillis());
                 player.sendMessage(Component.text("[관리자] 손에 든 장비를 +" + lvl + "로 설정했습니다!", NamedTextColor.GREEN));
             }
-            default -> sender.sendMessage(errorMsg("사용법: /대장간관리 <리로드|뽑기권지급|방지권지급|선택권지급|강화설정>"));
+            default -> sender.sendMessage(errorMsg("사용법: /대장간관리 <리로드|뽑기권지급|방지권지급|선택권지급|전설권지급|신화권지급|파편지급|신화해금|강화설정>"));
         }
         return true;
     }
@@ -4275,10 +5223,20 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
         if (name.equals("forgeadmin")) {
             if (args.length == 1) {
                 String p = args[0].toLowerCase(Locale.ROOT);
-                return List.of("리로드", "뽑기권지급", "방지권지급", "선택권지급", "강화설정").stream().filter(s -> s.startsWith(p)).toList();
+                return List.of("리로드", "뽑기권지급", "방지권지급", "선택권지급", "전설권지급", "신화권지급", "파편지급", "신화해금", "강화설정")
+                        .stream().filter(s -> s.startsWith(p)).toList();
             }
             if (args.length == 2 && (args[0].equals("강화설정") || args[0].equalsIgnoreCase("setlevel"))) {
                 return List.of("0", "4", "5", "6", "7", "8", "9", "10");
+            }
+            if (args.length == 2 && (args[0].equals("신화해금") || args[0].equalsIgnoreCase("unlockmythic"))) {
+                String p = args[1].toUpperCase(Locale.ROOT);
+                List<String> out = new ArrayList<>();
+                if ("전체".startsWith(args[1])) out.add("전체");
+                for (Imprint imp : Imprint.allMythics()) {
+                    if (imp.name().startsWith(p)) out.add(imp.name());
+                }
+                return out;
             }
         }
         return List.of();
@@ -4341,283 +5299,11 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
     }
 
     // =========================================================================
-    // 내부 데이터 모델 & 138종 전체 각인 풀 (14x7 + 10x4)
+    // 내부 데이터 모델 (장비 분류 · 174종 각인 풀은 ForgeEnums.java로 분리)
     // =========================================================================
 
-    private enum EquipCategory {
-        TOOL, WEAPON, ARMOR, ROD
-    }
-
-    private enum EquipSub {
-        PICKAXE(EquipCategory.TOOL),
-        AXE(EquipCategory.TOOL),
-        SHOVEL(EquipCategory.TOOL),
-        HOE(EquipCategory.TOOL),
-        MELEE(EquipCategory.WEAPON),
-        RANGED(EquipCategory.WEAPON),
-        HELMET(EquipCategory.ARMOR),
-        CHESTPLATE(EquipCategory.ARMOR),
-        LEGGINGS(EquipCategory.ARMOR),
-        BOOTS(EquipCategory.ARMOR),
-        ROD(EquipCategory.ROD);
-
-        final EquipCategory category;
-
-        EquipSub(EquipCategory category) {
-            this.category = category;
-        }
-    }
-
-    private enum Rarity {
-        COMMON("일반", NamedTextColor.GRAY),
-        RARE("희귀", NamedTextColor.AQUA),
-        EPIC("영웅", NamedTextColor.LIGHT_PURPLE),
-        LEGENDARY("전설", NamedTextColor.GOLD);
-
-        final String label;
-        final NamedTextColor color;
-
-        Rarity(String label, NamedTextColor color) {
-            this.label = label;
-            this.color = color;
-        }
-    }
-
-    private enum Imprint {
-        // --- A. 곡괭이 (14종: 4-4-3-3) ---
-        PICK_EXP(EquipSub.PICKAXE, Rarity.COMMON, null, "채광 숙련", "광석 40% 추가 경험치 +2"),
-        PICK_TOUGH(EquipSub.PICKAXE, Rarity.COMMON, null, "내구 보강", "25% 확률 내구 소모 무효"),
-        PICK_OXYGEN(EquipSub.PICKAXE, Rarity.COMMON, null, "산소 공급", "수중 채광 시 산소 기포 회복"),
-        PICK_SATING(EquipSub.PICKAXE, Rarity.COMMON, null, "광부의 허기", "광석 채굴 12% 허기 +1"),
-        PICK_FORTUNE_1(EquipSub.PICKAXE, Rarity.RARE, "FORTUNE", "행운 I", "광석 드롭 증가 I"),
-        PICK_SILK(EquipSub.PICKAXE, Rarity.RARE, "SILK", "섬세한 손길 I", "원본 블럭 채굴 (행운 상충)"),
-        PICK_DEEPSLATE(EquipSub.PICKAXE, Rarity.RARE, null, "심층암 분쇄", "심층암 채굴 시 성급함 I 2초"),
-        PICK_STONE_SWITCH(EquipSub.PICKAXE, Rarity.RARE, null, "석공의 변덕", "돌 20% 안산·섬록·화강암 (Shift해제)"),
-        PICK_FORTUNE_2(EquipSub.PICKAXE, Rarity.EPIC, "FORTUNE", "행운 II", "광석 드롭 증가 II"),
-        PICK_ORE_SENSE(EquipSub.PICKAXE, Rarity.EPIC, null, "광맥 탐지", "주변 4칸 광석 알림 + 성급함 I"),
-        PICK_DRILL(EquipSub.PICKAXE, Rarity.EPIC, null, "드릴 굴착", "바라보는 방향 1칸 관통 (Shift해제)"),
-        PICK_FORTUNE_3(EquipSub.PICKAXE, Rarity.LEGENDARY, "FORTUNE", "행운 III", "광석 드롭 극대화 III"),
-        PICK_FOSSIL(EquipSub.PICKAXE, Rarity.LEGENDARY, null, "화석 발굴자", "자연 돌·심층암 발굴 (뽑기권 기회!)"),
-        PICK_DOUBLE_ORE(EquipSub.PICKAXE, Rarity.LEGENDARY, null, "황금 곡괭이", "광석 5% (고대 잔해 2%) 드롭 2배"),
-
-        // --- B. 도끼 (14종: 4-4-3-3) ---
-        AXE_EXP(EquipSub.AXE, Rarity.COMMON, null, "벌목 숙련", "원목 40% 추가 경험치 +2"),
-        AXE_TOUGH(EquipSub.AXE, Rarity.COMMON, null, "내구 보강", "25% 확률 내구 소모 무효"),
-        AXE_LEAVES(EquipSub.AXE, Rarity.COMMON, null, "나뭇잎 정리", "주변 2칸 나뭇잎 자동 정리"),
-        AXE_SATING(EquipSub.AXE, Rarity.COMMON, null, "나무꾼의 허기", "원목 벌목 10% 허기 +1"),
-        AXE_SILK(EquipSub.AXE, Rarity.RARE, "SILK", "섬세한 손길 I", "원본 블럭 채굴 (행운 상충)"),
-        AXE_FORTUNE_1(EquipSub.AXE, Rarity.RARE, "FORTUNE", "행운 I", "드롭 증가 I"),
-        AXE_REPLANT(EquipSub.AXE, Rarity.RARE, null, "묘목 자동 식재", "밑동에 묘목 자동 식재"),
-        AXE_ORCHARD(EquipSub.AXE, Rarity.RARE, null, "과수원지기", "참나무 5% 사과 / 0.3% 황금사과"),
-        AXE_MOMENTUM(EquipSub.AXE, Rarity.EPIC, null, "벌목의 기세", "벌목 시 성급함 I + 신속 I"),
-        AXE_CLEAVE(EquipSub.AXE, Rarity.EPIC, null, "도끼 일격", "도끼 근접 추가 피해 +2.0"),
-        AXE_SUNDER(EquipSub.AXE, Rarity.EPIC, null, "갑옷 파쇄", "적에게 5초 받는 피해 +8% 취약"),
-        AXE_DOUBLE_LOG(EquipSub.AXE, Rarity.LEGENDARY, null, "황금 도끼", "자연 원목 10% 드롭 2배"),
-        AXE_GIANT(EquipSub.AXE, Rarity.LEGENDARY, null, "거인의 파쇄", "벌목 한도 +12칸"),
-        AXE_AMBER(EquipSub.AXE, Rarity.LEGENDARY, null, "호박석 발굴", "자연 원목 0.3% 벌집/뽑기권 발굴"),
-
-        // --- C. 삽 (14종: 4-4-3-3) ---
-        SHOV_EXP(EquipSub.SHOVEL, Rarity.COMMON, null, "굴착 숙련", "굴착 40% 추가 경험치 +2"),
-        SHOV_TOUGH(EquipSub.SHOVEL, Rarity.COMMON, null, "내구 보강", "25% 확률 내구 소모 무효"),
-        SHOV_FLINT(EquipSub.SHOVEL, Rarity.COMMON, null, "부싯돌 감정사", "자갈 100% 부싯돌 (Shift해제)"),
-        SHOV_SATING(EquipSub.SHOVEL, Rarity.COMMON, null, "개척자의 허기", "굴착 8% 허기 +1"),
-        SHOV_FORTUNE_1(EquipSub.SHOVEL, Rarity.RARE, "FORTUNE", "행운 I", "드롭 증가 I"),
-        SHOV_SILK(EquipSub.SHOVEL, Rarity.RARE, "SILK", "섬세한 손길 I", "잔디 등 원본 채굴 (행운 상충)"),
-        SHOV_GLASS(EquipSub.SHOVEL, Rarity.RARE, null, "유리 장인", "모래·붉은모래만 즉시 유리 제련"),
-        SHOV_CLAY(EquipSub.SHOVEL, Rarity.RARE, null, "도예가의 손길", "점토를 벽돌로 즉시 변환"),
-        SHOV_FORTUNE_2(EquipSub.SHOVEL, Rarity.EPIC, "FORTUNE", "행운 II", "드롭 증가 II"),
-        SHOV_CONCRETE(EquipSub.SHOVEL, Rarity.EPIC, null, "콘크리트 마술", "콘크리트 가루 즉시 굳힘"),
-        SHOV_HASTE(EquipSub.SHOVEL, Rarity.EPIC, null, "대지 질주", "굴착 시 성급함 I + 신속 I"),
-        SHOV_FORTUNE_3(EquipSub.SHOVEL, Rarity.LEGENDARY, "FORTUNE", "행운 III", "드롭 극대화 III"),
-        SHOV_RELIC(EquipSub.SHOVEL, Rarity.LEGENDARY, null, "고대 유물 발굴", "자연 토양 발굴 (뽑기권 기회!)"),
-        SHOV_DOUBLE(EquipSub.SHOVEL, Rarity.LEGENDARY, null, "황금 삽", "자연 토양 10% 드롭 2배"),
-
-        // --- D. 괭이 (14종: 4-4-3-3) ---
-        HOE_EXP(EquipSub.HOE, Rarity.COMMON, null, "농사 숙련", "성숙 작물 40% 추가 경험치 +2"),
-        HOE_TOUGH(EquipSub.HOE, Rarity.COMMON, null, "내구 보강", "25% 확률 내구 소모 무효"),
-        HOE_SEED_BONEMEAL(EquipSub.HOE, Rarity.COMMON, null, "씨앗 정제기", "잉여 씨앗 25% 뼛가루 변환"),
-        HOE_SATING(EquipSub.HOE, Rarity.COMMON, null, "농부의 식탁", "성숙 작물 10% 허기 +1"),
-        HOE_FORTUNE_1(EquipSub.HOE, Rarity.RARE, "FORTUNE", "행운 I", "전 작물 균등 보너스 +10%"),
-        HOE_SILK(EquipSub.HOE, Rarity.RARE, "SILK", "섬세한 손길 I", "원본 채굴 (행운 상충)"),
-        HOE_TILL_3X3(EquipSub.HOE, Rarity.RARE, null, "광역 경작", "우클릭 3×3 경작 (Shift해제)"),
-        HOE_SPEED(EquipSub.HOE, Rarity.RARE, null, "들녘 발걸음", "성숙 작물 수확 시 신속 I 3초"),
-        HOE_FORTUNE_2(EquipSub.HOE, Rarity.EPIC, "FORTUNE", "행운 II", "전 작물 균등 보너스 +20%"),
-        HOE_FERTILE(EquipSub.HOE, Rarity.EPIC, null, "비옥한 손길", "재파종 시 15% 1~2단계 즉시 성장"),
-        HOE_SPRING(EquipSub.HOE, Rarity.EPIC, null, "봄바람", "수확 시 주변 미성숙 작물 성장"),
-        HOE_FORTUNE_3(EquipSub.HOE, Rarity.LEGENDARY, "FORTUNE", "행운 III", "전 작물 균등 보너스 +30%"),
-        HOE_GOLDEN_EAR(EquipSub.HOE, Rarity.LEGENDARY, null, "황금 이삭", "0.5% 황금 당근/감자/뽑기권"),
-        HOE_DOUBLE_CROP(EquipSub.HOE, Rarity.LEGENDARY, null, "황금 낫", "성숙 작물 5% (수박·사탕수수 3%) 2배"),
-
-        // --- E. 근접 무기 (14종: 4-4-3-3) ---
-        MELEE_KNOCKBACK(EquipSub.MELEE, Rarity.COMMON, null, "밀치기 I", "적 넉백 강화"),
-        MELEE_SMITE(EquipSub.MELEE, Rarity.COMMON, null, "언데드 강타", "언데드 피해 +20%"),
-        MELEE_BUTCHER(EquipSub.MELEE, Rarity.COMMON, null, "도살자", "가축 피해 +25%"),
-        MELEE_GUARDIAN(EquipSub.MELEE, Rarity.COMMON, null, "수호자", "내 반려동물 오폭 100% 차단"),
-        MELEE_FIRE(EquipSub.MELEE, Rarity.RARE, null, "발화 I", "적에게 화상 부여"),
-        MELEE_LOOTING_1(EquipSub.MELEE, Rarity.RARE, "LOOTING", "약탈 I", "전리품 증가 I"),
-        MELEE_REALM_SLAYER(EquipSub.MELEE, Rarity.RARE, null, "이계 사냥꾼", "네더·엔드 몹 피해 +18%"),
-        MELEE_SWIFT(EquipSub.MELEE, Rarity.RARE, null, "전장의 발걸음", "몹 처치 시 신속 I 3초"),
-        MELEE_LOOTING_2(EquipSub.MELEE, Rarity.EPIC, "LOOTING", "약탈 II", "몬스터 II (가축 I 상한)"),
-        MELEE_FIRST_STRIKE(EquipSub.MELEE, Rarity.EPIC, null, "선제 일격", "만피 적 첫 타격 +30%"),
-        MELEE_BLEED(EquipSub.MELEE, Rarity.EPIC, null, "출혈", "25% 확률 3초 지속 출혈 피해"),
-        MELEE_LOOTING_3(EquipSub.MELEE, Rarity.LEGENDARY, "LOOTING", "약탈 III", "몬스터 III (가축 I 상한)"),
-        MELEE_FROST(EquipSub.MELEE, Rarity.LEGENDARY, null, "혹한의 검", "20% 확률 2.5초 둔화 II+빙결"),
-        MELEE_DOUBLE_LOOT(EquipSub.MELEE, Rarity.LEGENDARY, null, "풍요의 사냥", "몬스터 6% (보스·셜커 3%/가축제외) 2배"),
-
-        // --- F. 원거리 무기 (14종: 4-4-3-3) ---
-        RNG_PUNCH(EquipSub.RANGED, Rarity.COMMON, null, "밀어내기 I", "원거리 넉백 강화"),
-        RNG_SMITE(EquipSub.RANGED, Rarity.COMMON, null, "성스러운 화살", "언데드 피해 +20%"),
-        RNG_GUARDIAN(EquipSub.RANGED, Rarity.COMMON, null, "수호의 시위", "내 반려동물 오폭 100% 차단"),
-        RNG_QUIVER(EquipSub.RANGED, Rarity.COMMON, null, "가벼운 화살통", "명중 시 20% 신속 I"),
-        RNG_FLAME(EquipSub.RANGED, Rarity.RARE, null, "화염 I", "화살 화상 부여"),
-        RNG_LOOTING_1(EquipSub.RANGED, Rarity.RARE, "LOOTING", "약탈 I", "원거리 전리품 증가 I"),
-        RNG_REALM(EquipSub.RANGED, Rarity.RARE, null, "차원 사수", "네더·엔드 몹 피해 +18%"),
-        RNG_PINPOINT(EquipSub.RANGED, Rarity.RARE, null, "정밀 사격", "20칸 이상 명중 피해 +15%"),
-        RNG_LOOTING_2(EquipSub.RANGED, Rarity.EPIC, "LOOTING", "약탈 II", "몬스터 II (가축 I 상한)"),
-        RNG_OPTICS(EquipSub.RANGED, Rarity.EPIC, null, "저격의 눈", "15칸 이상 거리 비례 최대 +30%"),
-        RNG_FROST_ARROW(EquipSub.RANGED, Rarity.EPIC, null, "빙결 화살", "25% 확률 둔화 II+눈꽃"),
-        RNG_LOOTING_3(EquipSub.RANGED, Rarity.LEGENDARY, "LOOTING", "약탈 III", "몬스터 III (가축 I 상한)"),
-        RNG_MARKSMAN(EquipSub.RANGED, Rarity.LEGENDARY, null, "무중력 명사수", "화살 무중력 직선 발사!"),
-        RNG_DOUBLE_LOOT(EquipSub.RANGED, Rarity.LEGENDARY, null, "풍요의 사냥", "몬스터 6% (보스·셜커 3%/가축제외) 2배"),
-
-        // --- G-1. 투구 (10종: 3-3-2-2) ---
-        HELM_THORNS(EquipSub.HELMET, Rarity.COMMON, null, "가시 I", "피격 시 반사 피해"),
-        HELM_BLAST(EquipSub.HELMET, Rarity.COMMON, null, "폭발 보호 I", "폭발 피해 감소"),
-        HELM_FIRE_PROT(EquipSub.HELMET, Rarity.COMMON, null, "화염 보호 I", "화염 피해 감소"),
-        HELM_RESP_1(EquipSub.HELMET, Rarity.RARE, "RESP", "호흡 I", "수중 호흡 증가 I"),
-        HELM_AQUA(EquipSub.HELMET, Rarity.RARE, null, "친수성", "수중 채광 속도 정상화"),
-        HELM_NIGHT_VISION(EquipSub.HELMET, Rarity.RARE, null, "야간 투시", "착용 중 영구 야간 투시"),
-        HELM_RESP_2(EquipSub.HELMET, Rarity.EPIC, "RESP", "호흡 II", "수중 호흡 증가 II"),
-        HELM_SATIETY(EquipSub.HELMET, Rarity.EPIC, null, "포만 투구", "배고픔 소모 30% 방지"),
-        HELM_RESP_3(EquipSub.HELMET, Rarity.LEGENDARY, "RESP", "호흡 III", "수중 호흡 극대화 III"),
-        HELM_AEGIS(EquipSub.HELMET, Rarity.LEGENDARY, null, "불굴의 의지", "치명상 생존 (쿨 5분)"),
-
-        // --- G-2. 흉갑 (10종: 3-3-2-2) ---
-        CHEST_THORNS(EquipSub.CHESTPLATE, Rarity.COMMON, null, "가시 I", "피격 시 반사 피해"),
-        CHEST_BLAST(EquipSub.CHESTPLATE, Rarity.COMMON, null, "폭발 보호 I", "폭발 피해 감소"),
-        CHEST_PROJ(EquipSub.CHESTPLATE, Rarity.COMMON, null, "발사체 보호 I", "화살 피해 감소"),
-        CHEST_FIRE_PROT(EquipSub.CHESTPLATE, Rarity.RARE, null, "화염 보호 II", "화염 피해 감소 II"),
-        CHEST_REGEN_REST(EquipSub.CHESTPLATE, Rarity.RARE, null, "휴식의 갑옷", "비전투 8초 후 체력 서서히 회복"),
-        CHEST_STURDY(EquipSub.CHESTPLATE, Rarity.RARE, null, "철벽", "근접 받는 피해 -5%"),
-        CHEST_VITALITY(EquipSub.CHESTPLATE, Rarity.EPIC, null, "활력", "최대 체력 +1칸(+2 HP)"),
-        CHEST_EVASION(EquipSub.CHESTPLATE, Rarity.EPIC, null, "회피", "8% 확률 피격 회피"),
-        CHEST_PHOENIX(EquipSub.CHESTPLATE, Rarity.LEGENDARY, null, "불사조의 숨결", "치명상 생존 + 화염저항 (쿨 5분)"),
-        CHEST_IRON_WILL(EquipSub.CHESTPLATE, Rarity.LEGENDARY, null, "거인의 갑주", "최대 체력 +2칸 & 넉백 저항"),
-
-        // --- G-3. 각반 (10종: 3-3-2-2) ---
-        LEG_THORNS(EquipSub.LEGGINGS, Rarity.COMMON, null, "가시 I", "피격 시 반사 피해"),
-        LEG_BLAST(EquipSub.LEGGINGS, Rarity.COMMON, null, "폭발 보호 I", "폭발 피해 감소"),
-        LEG_PROJ(EquipSub.LEGGINGS, Rarity.COMMON, null, "발사체 보호 I", "화살 피해 감소"),
-        LEG_FIRE_PROT(EquipSub.LEGGINGS, Rarity.RARE, null, "화염 보호 II", "화염 피해 감소 II"),
-        LEG_SWIFT_SNEAK(EquipSub.LEGGINGS, Rarity.RARE, "SWIFT_SNEAK", "신속 잠행 II", "웅크리기 이동 속도 증가 II"),
-        LEG_STRIDE(EquipSub.LEGGINGS, Rarity.RARE, null, "경보", "이동 속도 +4%"),
-        LEG_SWIFT_SNEAK_3(EquipSub.LEGGINGS, Rarity.EPIC, "SWIFT_SNEAK", "신속 잠행 III", "웅크리기 이동 속도 극대화 III"),
-        LEG_AGILITY(EquipSub.LEGGINGS, Rarity.EPIC, null, "민첩", "점프 강화 I + 이속 +3%"),
-        LEG_DASH(EquipSub.LEGGINGS, Rarity.LEGENDARY, null, "질풍의 각반", "이속 +7% & 회피 +6%"),
-        LEG_TITAN_STEP(EquipSub.LEGGINGS, Rarity.LEGENDARY, null, "부동명왕", "넉백 저항 & 폭발 피해 -15%"),
-
-        // --- G-4. 부츠 (10종: 3-3-2-2) ---
-        BOOT_THORNS(EquipSub.BOOTS, Rarity.COMMON, null, "가시 I", "피격 시 반사 피해"),
-        BOOT_BLAST(EquipSub.BOOTS, Rarity.COMMON, null, "폭발 보호 I", "폭발 피해 감소"),
-        BOOT_SOUL_SPEED(EquipSub.BOOTS, Rarity.COMMON, null, "영혼 가속 I", "영혼 모래 위 가속"),
-        BOOT_FEATHER_1(EquipSub.BOOTS, Rarity.RARE, "FEATHER", "가벼운 착지 I", "낙하 피해 감소 I"),
-        BOOT_FEATHER_2(EquipSub.BOOTS, Rarity.RARE, "FEATHER", "가벼운 착지 II", "낙하 피해 감소 II"),
-        BOOT_DEPTH_1(EquipSub.BOOTS, Rarity.RARE, null, "물갈퀴 II", "수중 이동 속도 증가"),
-        BOOT_FEATHER_3(EquipSub.BOOTS, Rarity.EPIC, "FEATHER", "가벼운 착지 III", "낙하 피해 감소 III"),
-        BOOT_MAGMA_WALK(EquipSub.BOOTS, Rarity.EPIC, null, "용암 보행", "마그마 면역 & 용암 진입 화염저항"),
-        BOOT_FEATHER_4(EquipSub.BOOTS, Rarity.LEGENDARY, "FEATHER", "가벼운 착지 IV", "낙하 피해 극감 IV"),
-        BOOT_TECTONIC(EquipSub.BOOTS, Rarity.LEGENDARY, null, "대지 충격파", "6칸+ 낙하 시 주변 충격파 & 감쇠"),
-
-        // --- H. 낚싯대 (14종: 4-4-3-3 확정) ---
-        ROD_ANTI_JUNK(EquipSub.ROD, Rarity.COMMON, null, "어부의 눈썰미", "잡템 35% 물고기 전환 + 희귀 +0.5%"),
-        ROD_EXP(EquipSub.ROD, Rarity.COMMON, null, "낚시 숙련", "낚시 추가 경험치 +4"),
-        ROD_SATING(EquipSub.ROD, Rarity.COMMON, null, "강태공의 여유", "낚시 성공 10% 허기 +1"),
-        ROD_CALM(EquipSub.ROD, Rarity.COMMON, null, "내구 보강", "25% 확률 내구 소모 무효"),
-        ROD_LUCK_1(EquipSub.ROD, Rarity.RARE, "LUCK_SEA", "바다의 행운 I", "희귀 보정 +0.5%"),
-        ROD_ALERT(EquipSub.ROD, Rarity.RARE, null, "입질 감지", "입질 시 종소리 + 액션바"),
-        ROD_TREASURE(EquipSub.ROD, Rarity.RARE, null, "보물 감각", "0.3% 금조각/뽑기권 추가"),
-        ROD_SHARP_HOOK(EquipSub.ROD, Rarity.RARE, null, "날카로운 바늘", "낚싯대 타격 피해 +3.0"),
-        ROD_LUCK_2(EquipSub.ROD, Rarity.EPIC, "LUCK_SEA", "바다의 행운 II", "대어 확률 +1.0%"),
-        ROD_BIG_SENSE(EquipSub.ROD, Rarity.EPIC, null, "대어 탐색", "대어 +1.5% · 희귀 +0.8%"),
-        ROD_MASTER_LINE(EquipSub.ROD, Rarity.EPIC, null, "명인의 낚싯줄", "경험치 +6 & 15% 신속 I"),
-        ROD_LUCK_3(EquipSub.ROD, Rarity.LEGENDARY, "LUCK_SEA", "바다의 행운 III", "희귀 보정 +1.0%"),
-        ROD_LEGEND_2X(EquipSub.ROD, Rarity.LEGENDARY, null, "전설 어부의 축복", "MegaFish 전설 확률 2배!"),
-        ROD_TWIN_HOOK(EquipSub.ROD, Rarity.LEGENDARY, null, "쌍둥이 바늘", "쌍낚시 확률 +4% (+10시 19%)");
-
-        final EquipSub sub;
-        final Rarity rarity;
-        final String family;
-        final String label;
-        final String desc;
-
-        Imprint(EquipSub sub, Rarity rarity, String family, String label, String desc) {
-            this.sub = sub;
-            this.rarity = rarity;
-            this.family = family;
-            this.label = label;
-            this.desc = desc;
-        }
-
-        static Imprint fromName(String raw) {
-            if (raw == null || raw.isBlank()) return null;
-            String key = raw.toUpperCase(Locale.ROOT);
-            // v1.0.0 구버전 각인 이름 호환 매핑
-            key = switch (key) {
-                case "TOOL_EXP" -> "PICK_EXP";
-                case "TOOL_TOUGH" -> "PICK_TOUGH";
-                case "TOOL_FORTUNE_1" -> "PICK_FORTUNE_1";
-                case "TOOL_FORTUNE_2" -> "PICK_FORTUNE_2";
-                case "TOOL_FORTUNE_3" -> "PICK_FORTUNE_3";
-                case "TOOL_SILK" -> "PICK_SILK";
-                case "TOOL_ORE_SENSE" -> "PICK_ORE_SENSE";
-                case "TOOL_DOUBLE_ORE" -> "PICK_DOUBLE_ORE";
-                case "WEP_KNOCKBACK" -> "MELEE_KNOCKBACK";
-                case "WEP_SMITE" -> "MELEE_SMITE";
-                case "WEP_FIRE" -> "MELEE_FIRE";
-                case "WEP_LOOTING_1" -> "MELEE_LOOTING_1";
-                case "WEP_LOOTING_2" -> "MELEE_LOOTING_2";
-                case "WEP_LOOTING_3" -> "MELEE_LOOTING_3";
-                case "WEP_DOUBLE_LOOT" -> "MELEE_DOUBLE_LOOT";
-                case "ARM_THORNS" -> "CHEST_THORNS";
-                case "ARM_BLAST" -> "CHEST_BLAST";
-                case "ARM_FEATHER_1" -> "BOOT_FEATHER_1";
-                case "ARM_FEATHER_2" -> "BOOT_FEATHER_2";
-                case "ARM_FEATHER_3" -> "BOOT_FEATHER_3";
-                case "ARM_FEATHER_4" -> "BOOT_FEATHER_4";
-                case "ARM_RESP_1" -> "HELM_RESP_1";
-                case "ARM_RESP_2" -> "HELM_RESP_2";
-                case "ARM_RESP_3" -> "HELM_RESP_3";
-                case "ARM_AQUA" -> "HELM_AQUA";
-                case "ARM_DEPTH" -> "BOOT_DEPTH_1";
-                case "ARM_SECOND_CHANCE" -> "CHEST_PHOENIX";
-                default -> key;
-            };
-            try {
-                return valueOf(key);
-            } catch (IllegalArgumentException e) {
-                return null;
-            }
-        }
-
-        static List<Imprint> poolFor(EquipSub sub, Rarity rarity) {
-            List<Imprint> out = new ArrayList<>();
-            for (Imprint imp : values()) {
-                if (imp.sub == sub && imp.rarity == rarity) out.add(imp);
-            }
-            return out;
-        }
-
-        static List<Imprint> allForSub(EquipSub sub) {
-            List<Imprint> out = new ArrayList<>();
-            for (Imprint imp : values()) {
-                if (imp.sub == sub) out.add(imp);
-            }
-            return out;
-        }
-    }
-
     private enum GuiType {
-        MAIN, ENHANCE, GACHA, GACHA_CONFIRM, SELECTOR, RANCH, GUIDE
+        MAIN, ENHANCE, GACHA, GACHA_CONFIRM, SELECTOR, RANCH, GUIDE, MYTHIC_CODEX
     }
 
     private enum RanchRecipe {
@@ -4683,6 +5369,8 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
     private static final class ForgeGuiHolder implements InventoryHolder {
         final GuiType type;
         int selectorSlot;
+        boolean codexShowAll;
+        int codexPage;
         private Inventory inventory;
 
         ForgeGuiHolder(GuiType type, int selectorSlot) {

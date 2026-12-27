@@ -2590,16 +2590,33 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
         PersistentDataContainer pdc = proj.getPersistentDataContainer();
         int bowLvl = getEnhanceLevel(bow);
         pdc.set(arrowLevelKey, PersistentDataType.INTEGER, bowLvl);
-        // 활/쇠뇌 전용 강화 특성: +6~+10 탄속 증가 (+8% ~ +30%)
-        if (bowLvl >= 6) {
+        // 활/쇠뇌 전용 강화 특성: +6~+10 탄속 증가(+8%~+30%) + 고강화 정밀 일직선 궤적 보정!
+        if (bowLvl >= 4) {
+            // 플레이어 정면 시선 방향으로 화살 탄퍼짐(랜덤 오차)을 줄여 명중률 대폭 향상!
+            double speed = proj.getVelocity().length();
             double velMult = switch (bowLvl) {
-                case 6 -> 1.08;
-                case 7 -> 1.12;
-                case 8 -> 1.18;
-                case 9 -> 1.24;
-                default -> 1.30;
+                case 4, 5 -> 1.05;
+                case 6 -> 1.12;
+                case 7 -> 1.18;
+                case 8 -> 1.24;
+                case 9 -> 1.30;
+                default -> 1.38;
             };
-            proj.setVelocity(proj.getVelocity().multiply(velMult));
+            double alignWeight = Math.min(0.95, 0.35 + (bowLvl - 3) * 0.09);
+            Vector aimDir = player.getEyeLocation().getDirection().normalize();
+            Vector curDir = (speed > 0.01) ? proj.getVelocity().clone().normalize() : aimDir;
+            Vector blended = curDir.multiply(1.0 - alignWeight).add(aimDir.multiply(alignWeight)).normalize();
+            proj.setVelocity(blended.multiply(Math.min(4.6, speed * velMult)));
+
+            // +8강 이상: 저중력 정밀 탄도(화살이 뚝 떨어지지 않고 깔끔한 직선 궤적 유지!)
+            if (bowLvl >= 8 && proj instanceof org.bukkit.entity.AbstractArrow arrow) {
+                arrow.setGravity(false);
+                Bukkit.getScheduler().runTaskLater(this, () -> {
+                    if (arrow.isValid() && !arrow.isInBlock()) {
+                        arrow.setGravity(true);
+                    }
+                }, bowLvl >= 10 ? 22L : (bowLvl == 9 ? 16L : 11L));
+            }
         }
         Imprint i1 = getActiveImprint(bow, 1);
         Imprint i2 = getActiveImprint(bow, 2);
@@ -3561,9 +3578,28 @@ public final class CustomForgePlugin extends JavaPlugin implements Listener, Com
         updateTransientModifier(player.getAttribute(Attribute.KNOCKBACK_RESISTANCE), modKbResKey,
                 Math.min(0.85, kbRes), AttributeModifier.Operation.ADD_NUMBER);
 
-        // 공속 보너스는 검(+5%~+25%)과 삼지창(+5%~+15%) 전용! 도끼·철퇴·활은 중량/원거리 정체성 유지
+        // 구버전 툴팁/인챈트 자동 최신화 (이미 강화된 활·철퇴·삼지창을 손에 들기만 해도 자동 갱신!)
         ItemStack mainHand = player.getInventory().getItemInMainHand();
         int mainLvl = isForgedItem(mainHand) ? getEnhanceLevel(mainHand) : 0;
+        if (mainLvl > 0 && mainHand != null && mainHand.hasItemMeta()) {
+            EquipSub heldSub = getEquipSub(mainHand);
+            if (heldSub == EquipSub.RANGED || mainHand.getType() == Material.MACE || mainHand.getType() == Material.TRIDENT) {
+                String expected = describeLevelTraits(heldSub, mainHand.getType(), mainLvl);
+                List<Component> curLore = mainHand.getItemMeta().lore();
+                boolean needsRefresh = true;
+                if (curLore != null && !expected.isEmpty()) {
+                    for (Component c : curLore) {
+                        if (net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText().serialize(c).contains(expected)) {
+                            needsRefresh = false;
+                            break;
+                        }
+                    }
+                }
+                if (needsRefresh) {
+                    applyEnhancementsToItem(mainHand, mainLvl, getImprint(mainHand, 1), getImprint(mainHand, 2), getImprint(mainHand, 3));
+                }
+            }
+        }
         double atkSpeedBonus = 0.0;
         if (mainLvl >= 6 && mainHand != null) {
             Material mType = mainHand.getType();
